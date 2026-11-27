@@ -1,4 +1,4 @@
-# Implementation Notes — Phases 0, 1 and 2
+# Implementation Notes — Phases 0, 1, 2 and 3
 
 ## 1. Phase 0 design changes
 
@@ -66,7 +66,25 @@ The receiver delays its running LCRC state by one halfword so the two received L
 
 `pcie_ep_dll_top` connects selected UpdateFC-Cpl values directly to the existing cumulative CplH/CplD limit inputs. InitFC1/InitFC2 must complete before `link_active` permits TL traffic. The validated DLLP sideband deliberately avoids claiming physical DLLP support.
 
-## 4. Verification
+## 4. Phase 3 PCS architecture
+
+### 8b/10b codec
+
+`pcie_8b10b_encoder` and `pcie_8b10b_decoder` implement all 256 data symbols and 12 control symbols. The codec uses standard `Dxx.y`/`Kxx.y` partitioning, alternate `D.x.A7` encodings, and running-disparity selection. `code_out[0]`/`rx_code[0]` is transmitted bit `a`; bit 5 is `i` and bit 9 is `j`. The decoder uses a complete valid-code lookup with the legal starting-RD state for each code, separately reporting invalid codes and disparity violations. An invalid K request does not alter encoder RD.
+
+### Training and COM alignment
+
+`pcie_pcs` emits continuous 16-symbol TS1 sequences in Polling and Recovery and TS2 in Configuration. Each contains COM, link number 0, lane 0, an educational N_FTS value, Gen1 rate identifier, zero training control, and ten repeated TS1/TS2 identifiers. Four complete matching received ordered sets cause each abstract forward transition. L0 accepts traffic; a decode error, explicit retrain request, or received TS1 enters Recovery. This is deliberately not a timed, multi-lane, power-state-complete LTSSM.
+
+The input already has 10-bit symbol boundaries. COM alignment therefore means acquiring lock on a valid K28.5 and gating the training/packet parsers until then; it is not serial CDR or arbitrary bit-slip logic. A code/disparity error drops alignment and requires another COM.
+
+### Packet transport
+
+In L0, STP (K27.7) precedes the existing Phase 2 sequence/TLP/LCRC halfwords and END (K29.7) terminates the frame. Low byte precedes high byte. No idle data is inserted inside a frame: the serializer accepts the next non-final halfword while emitting the current high byte, reports underflow and terminates if it is absent. Outside frames, zero data symbols are sent; SKP/clock-compensation scheduling is not implemented.
+
+The receiver assembles bytes and holds the newest halfword locally until it knows whether END follows. This produces correct SOP/EOP metadata through an 80-entry ready/valid FIFO. The FIFO holds one maximum 67-halfword Phase 2 frame even under a whole-frame Data Link stall. Overflow, malformed control boundaries, and serializer underflow are separately counted. DLLPs still use the validated sideband; they are not inserted into the 10-bit stream.
+
+## 5. Verification
 
 Icarus Verilog 11.0 runs 19 original self-checking Transaction Layer tests:
 
@@ -106,6 +124,10 @@ Nine standalone Data Link tests use two connected instances and directed fault c
 
 Four integrated tests enumerate through CfgWr0, return and validate CfgRd0 CplD, commit a four-DWORD posted Memory Write, corrupt a Memory Read, check NAK/no-completion behavior, retransmit the same sequence, validate four-DWORD CplD readback, hold the outbound link under backpressure, and ACK both completions. The outbound monitor independently recalculates LCRC and checks sequence continuity.
 
+The Phase 3 codec test checks directed known codes and exhaustively loops back all 256 data symbols and 12 controls in both initial RD states, for 797 checked symbols including directed cases. It separately tests invalid K requests, invalid line codes and disparity violations.
+
+Six standalone PCS tests cover COM/TS1/TS2 training, STP/END and byte order, receive-backpressure stability, consecutive frames, invalid-code recovery with bidirectional retraining, and explicit retrain followed by traffic. Four PCS-integrated tests repeat enumeration, CfgRd0, posted memory write/readback, and corrupted-MRd replay over trained 8b/10b links. These repeat the Phase 2 integrated checks without replacing the original regression.
+
 Run:
 
 ```sh
@@ -114,27 +136,29 @@ make lint
 make synth
 ```
 
-## 5. Synthesis comparison
+## 6. Synthesis comparison
 
-All measurements used Yosys 0.23 with `synth_xilinx -family xc7`, followed by `check` and `stat`. This is generic Xilinx 7-series mapping, not place-and-route results for a selected device.
+All measurements used Yosys 0.23 with `synth_xilinx -family xc7`, followed by `check` and `stat`. This is generic Xilinx 7-series mapping, not place-and-route results for a selected device. Counts can vary with tool version and build options.
 
-| Measurement | Initial baseline | Phase 0 | Phase 1 | Phase 2 integrated |
-|---|---:|---:|---:|---:|
-| Estimated logic cells | 68,722 | 1,403 | 1,469 | 39,995 |
-| Total mapped cells | 106,006 | 5,640 | 5,920 | 71,229 |
-| Flip-flops | 3,244 | 3,280 | 3,335 | 9,136 |
-| Yosys `check` problems | 0 | 0 | 0 | 0 |
+| Measurement | Initial baseline | Phase 0 | Phase 1 | Phase 2 integrated | Phase 3 integrated |
+|---|---:|---:|---:|---:|---:|
+| Estimated logic cells | 68,722 | 1,403 | 1,469 | 39,995 | 40,805 |
+| Total mapped cells | 106,006 | 5,640 | 5,920 | 71,229 | 70,709 |
+| Flip-flops | 3,244 | 3,280 | 3,335 | 9,136 | 10,915 |
+| Yosys `check` problems | 0 | 0 | 0 | 0 | 0 |
 
 The Phase 0 sequential write architecture reduces estimated logic cells by approximately 98% relative to the initial baseline. Phase 1 adds 66 estimated logic cells for the selected configuration functionality.
 
 Flip-flop count remains high because Yosys replaces the packet buffer and target memory with registers. Phase 2 also replaces the RX frame buffer, retry lengths and four complete retry frames with registers. The integrated Data Link alone accounts for 38,567 estimated logic cells; this is a functional educational implementation, not an area-optimized FPGA controller. Variable-indexed asynchronous storage and combinational LCRC selection dominate the added logic. A future architecture pass should investigate synchronous RAM inference, narrower storage scheduling, shared CRC arithmetic, and their interface/timing consequences. The five unique Phase 2 synthesis warnings are these expected memory-to-register replacements.
 
-## 6. Tool status and limitations
+For Phase 3, the standalone PCS hierarchy accounts for 859 estimated logic cells plus 139 for the decoder and 49 for the encoder; the remainder is the Phase 2 hierarchy and top-level mapping. The PCS FIFO adds three more expected memory-to-register warnings, for eight unique warnings in the complete build. These hierarchy contributions should not be manually added to the integrated total because synthesis optimizes across the hierarchy.
 
-- **Icarus Verilog 11.0:** all 19 Transaction Layer, 9 standalone Data Link and 4 integrated test groups pass.
-- **Verilator 5.006:** both `pcie_ep_top` and integrated `pcie_ep_dll_top` pass `--lint-only -Wall` without warnings.
-- **Yosys 0.23:** generic Xilinx 7-series synthesis completes for both tops; `check` reports zero problems.
+## 7. Tool status and limitations
+
+- **Icarus Verilog 11.0:** all 42 directed groups pass: 19 Transaction Layer, 9 standalone Data Link, 4 Data Link-integrated, 6 standalone PCS and 4 PCS-integrated. The codec also passes 797-symbol exhaustive loopback and directed error checks.
+- **Verilator 5.006:** `pcie_ep_top`, `pcie_ep_dll_top` and `pcie_ep_pcs_top` pass `--lint-only -Wall` without warnings.
+- **Yosys 0.23:** generic Xilinx 7-series synthesis completes for all three tops; `check` reports zero problems.
 - **Functional coverage:** supplied coverage classes are starters; no coverage-closure claim is made.
 - **Assertions:** supplied SVA is a starter and has not been used for formal sign-off.
 - **Timing:** no Fmax is claimed. A target device, clock constraints and place-and-route timing analysis are required.
-- **Protocol:** this remains an educational Transaction/Data Link subset with selected Type 0 configuration and reliability support, not a complete or PCI-SIG-compliant endpoint.
+- **Protocol:** this remains an educational Transaction/Data Link/Gen1 x1 PCS subset, not a complete or PCI-SIG-compliant endpoint. Physical DLLPs, serial PMA/channel and specification-complete LTSSM behavior remain unimplemented.

@@ -2,9 +2,9 @@
 
 ## 1. Purpose
 
-Build and verify a small **educational PCIe endpoint with Transaction Layer and selected Data Link reliability support**. The Transaction Layer accepts CfgRd0/CfgWr0 and aligned 3DW Memory Read/Write TLPs, implements a programmable 256-byte BAR0 and Memory Space Enable, generates successful Completion with Data (CplD) packets, and gates completion transmission using cumulative completion header/data credit limits. The Data Link adds 12-bit sequence numbers, LCRC-protected framing, cumulative ACK, NAK-triggered replay, a bounded retry buffer, and selected InitFC/UpdateFC handling.
+Build and verify a small **educational Gen1 x1 PCIe endpoint with Transaction, Data Link and PCS RTL**. The Transaction Layer accepts CfgRd0/CfgWr0 and aligned 3DW Memory Read/Write TLPs, implements a programmable 256-byte BAR0 and Memory Space Enable, generates successful Completion with Data (CplD) packets, and gates completion transmission using cumulative completion header/data credit limits. The Data Link adds 12-bit sequence numbers, LCRC-protected framing, cumulative ACK, NAK-triggered replay, a bounded retry buffer, and selected InitFC/UpdateFC handling. The PCS adds 8b/10b coding with running disparity, STP/END framing, COM alignment, TS1/TS2 ordered sets, and an abstract LTSSM.
 
-This is **not a complete PCIe controller** and not a claim of PCI-SIG compliance. DLLP CRC-16/wire encoding, a replay timer, Posted/Non-Posted flow-control classes, physical ordered sets, PCS/PMA, SerDes, 8b/10b or 128b/130b coding, LTSSM, PCIe capability structures, ordering rules, and UR/CRS error-completion behavior remain outside the current model.
+This is **not a complete PCIe controller** and not a claim of PCI-SIG compliance. DLLP CRC-16/wire encoding, a replay timer, Posted/Non-Posted flow-control classes, physical DLLP ordered sets, serial PMA/behavioral channel, CDR/bit-slip, SKP scheduling, 128b/130b coding, specification-complete LTSSM behavior, PCIe capability structures, ordering rules, and UR/CRS error-completion behavior remain outside the current model.
 
 ## 2. Relationship to the VLSI for All course
 
@@ -26,6 +26,7 @@ Public course page: https://vlsiforall.in/web/Course/course_details_test?id=3688
 - Implement BAR matching, request-length checks and target-memory behavior.
 - Add sequence/LCRC framing, cumulative ACK, NAK replay and bounded retry storage.
 - Bring up selected completion-credit InitFC1/InitFC2/UpdateFC exchanges.
+- Implement 8b/10b disparity, COM/TS1/TS2 handling and STP/END symbol framing.
 - Reason about buffering, packet bounds, Fmax, area and reset behavior.
 
 ### Design verification
@@ -39,13 +40,20 @@ Public course page: https://vlsiforall.in/web/Course/course_details_test?id=3688
 
 ## 4. Architecture
 
-`pcie_ep_dll_top` is the integrated Phase 2 top level. `pcie_ep_top` remains usable standalone for the original 32-bit Transaction Layer regression.
+`pcie_ep_pcs_top` is the integrated Phase 3 top level with a 10-bit symbol interface. `pcie_ep_dll_top` remains the Phase 2 16-bit link top, and `pcie_ep_top` remains usable standalone for the original 32-bit Transaction Layer regression.
 
 ```text
+10-bit code-group RX/TX       ┌───────────────┐
+one symbol per clock          │ PCS           │
+                              │ 8b/10b + RD   │
+                              │ COM/TS1/TS2   │
+                              │ STP...END     │
+                              └──────┬────────┘
+                                     │ 16-bit SOP/EOP streams
                          validated DLLP sideband
                     ACK/NAK + selected InitFC/UpdateFC
                                       │
-16-bit link RX/TX streams      ┌──────▼───────┐
+                              ┌──────▼───────┐
 sequence + TLP halfwords + LCRC│ Data Link    │
                               │ retry/replay │
                               └──────┬───────┘
@@ -116,6 +124,18 @@ The model uses one packet buffer and processes one request at a time. After vali
 | Flow control | Selected CplH/CplD InitFC1, InitFC2 and cumulative UpdateFC sideband messages |
 | DLLP transport | Abstract validated sideband only; no DLLP CRC-16 or physical DLLP framing |
 
+### PCS feature boundary
+
+| Feature | Current behavior |
+|---|---|
+| Gen1 coding | One x1 10-bit code group per clock; 8b/10b encode/decode and running disparity |
+| Codec coverage | All 256 data and 12 control symbols, legal alternate encodings, invalid-code and disparity reporting |
+| TLP framing | STP (K27.7), existing sequence/TLP/LCRC bytes in low-byte-first order, END (K29.7) |
+| Alignment | Valid COM (K28.5) acquires symbol lock; errors drop lock until another COM |
+| Training | 16-symbol TS1/TS2 ordered sets; abstract Detect/Polling/Configuration/L0/Recovery sequencing |
+| PCS backpressure | 80-halfword receive FIFO preserves SOP/EOP/data and holds one maximum Phase 2 frame |
+| Physical non-goals | No serial PMA/channel, CDR/bit-slip, electrical idle, SKP scheduling or physical DLLPs |
+
 ## 6. Project files
 
 ```text
@@ -130,16 +150,25 @@ pcie-endpoint-lab/
 ├── rtl/
 │   ├── pcie_ep_top.sv
 │   ├── pcie_data_link.sv
-│   └── pcie_ep_dll_top.sv
+│   ├── pcie_ep_dll_top.sv
+│   ├── pcie_8b10b_encoder.v
+│   ├── pcie_8b10b_decoder.v
+│   ├── pcie_pcs.sv
+│   └── pcie_ep_pcs_top.sv
 ├── tb/
 │   ├── tb_pcie_ep.sv
 │   ├── tb_pcie_data_link.sv
 │   ├── tb_pcie_ep_dll.sv
+│   ├── tb_pcie_8b10b.sv
+│   ├── tb_pcie_pcs.sv
+│   ├── tb_pcie_ep_pcs.sv
 │   ├── pcie_ep_coverage.sv
-│   └── pcie_data_link_coverage.sv
+│   ├── pcie_data_link_coverage.sv
+│   └── pcie_pcs_coverage.sv
 └── formal/
     ├── pcie_ep_sva.sv
-    └── pcie_data_link_sva.sv
+    ├── pcie_data_link_sva.sv
+    └── pcie_pcs_sva.sv
 ```
 
 ## 7. Run the regressions
@@ -178,15 +207,21 @@ PASS: all directed tests passed
 PASS: all Data Link directed tests passed
 ...
 PASS: all integrated Data Link endpoint tests passed
+...
+ALL 8B/10B TESTS PASSED (797 loopback symbols)
+...
+PASS: all PCS directed tests passed
+...
+PASS: all integrated PCS endpoint tests passed
 ```
 
-Run subsets with `make test-tl`, `make test-data-link`, or `make test-integrated`. The Data Link regression uses two connected Data Link instances with ACK suppression, frame loss, LCRC corruption and raw duplicate/future-sequence injection. The integrated regression enumerates the endpoint and checks configuration/memory traffic through the Data Link.
+Run subsets with `make test-tl`, `make test-data-link`, `make test-integrated`, `make test-codec`, `make test-pcs`, or `make test-pcs-integrated`. The Data Link regression uses two connected Data Link instances with ACK suppression, frame loss, LCRC corruption and raw duplicate/future-sequence injection. The PCS regression connects two trained PCS instances and tests framing, backpressure, code-error recovery and retraining. Both integrated regressions enumerate the endpoint and check configuration/memory traffic; the Phase 3 version runs the complete path through 8b/10b.
 
 Additional reproducible checks:
 
 ```sh
 make lint   # Verilator, warning-clean RTL
-make synth  # TL + integrated DLL synthesis; writes both sim/yosys-*.log reports
+make synth  # TL + integrated DLL + integrated PCS; writes sim/yosys-*.log reports
 ```
 
 The included GitHub Actions workflow runs the same test, lint and synthesis targets on every push and pull request.
@@ -255,12 +290,12 @@ Choose one RTL extension and one DV extension:
 
 ## 9. Data Link and Physical Layer follow-on labs
 
-Phase 2 implements the selected Data Link replay and completion-credit initialization labs. Remaining follow-on work:
+Phase 2 implements the selected Data Link replay and completion-credit initialization labs. Phase 3 adds the Gen1 x1 8b/10b PCS, TS1/TS2 and abstract LTSSM lab. Remaining follow-on work:
 
 1. **Data Link hardening:** replay timer, DLLP CRC-16/wire encoding, Posted/Non-Posted flow-control classes, additional sequence-wrap and malformed-framing tests.
-2. **Storage/timing optimization:** replace asynchronously indexed register arrays where appropriate and evaluate synchronous RAM inference, Fmax and device utilization.
-3. **PCS/LTSSM lab:** Gen1 x1 8b/10b PCS, TS1/TS2 ordered sets and an abstract LTSSM; verify state sequencing rather than electrical signaling.
-4. **Behavioral PMA integration:** connect TL, DLL, PCS and a behavioral serial PMA/channel; run end-to-end configuration, memory, completion and replay scenarios.
+2. **PCS hardening:** physical DLLP ordered sets, SKP/clock compensation, broader framing-error tests and specification-complete LTSSM rules.
+3. **Storage/timing optimization:** replace asynchronously indexed register arrays where appropriate and evaluate synchronous RAM inference, Fmax and device utilization.
+4. **Behavioral PMA integration:** connect TL, DLL, PCS and a behavioral serial PMA/channel with CDR/bit-slip; run end-to-end configuration, memory, completion and replay scenarios.
 
 ## 10. Portfolio acceptance criteria
 

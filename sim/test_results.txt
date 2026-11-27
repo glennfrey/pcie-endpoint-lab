@@ -38,3 +38,24 @@ TEST 2: Configuration Read returns checked CplD
 TEST 3: posted Memory Write through Data Link
 TEST 4: corrupted Memory Read, NAK and exact-once retry
 PASS: all integrated Data Link endpoint tests passed
+PASS: Directed standard-code and K28.5 checks
+PASS: All 256 data symbols and 12 controls in both RD states
+PASS: Invalid control input handling
+PASS: Invalid-code and disparity-error detection
+ALL 8B/10B TESTS PASSED (797 loopback symbols)
+PASS: COM alignment, TS1/TS2 exchange and abstract LTSSM
+PASS: STP/END TLP framing and byte-lane loopback
+PASS: PCS receive FIFO and backpressure stability
+PASS: Consecutive framed transfers
+PASS: Invalid-code recovery and bidirectional retraining
+PASS: Explicit retrain and post-recovery traffic
+PASS: all PCS directed tests passed
+PASS: endpoint and host PCS training
+TEST 1: PCS-integrated InitFC and configuration enumeration
+TEST 2: Configuration Read returns checked CplD
+TEST 3: posted Memory Write through Data Link
+TEST 4: corrupted Memory Read, NAK and exact-once retry
+PASS: all integrated PCS endpoint tests passed
+LINT PASS: pcie_ep_top, pcie_ep_dll_top and pcie_ep_pcs_top
+SYNTH PASS: all three tops; zero structural problems
+Phase 3 local integrated synthesis: 40,805 estimated logic cells

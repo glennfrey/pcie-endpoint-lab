@@ -1,0 +1,515 @@
+module pcie_8b10b_decoder (
+    input        clk,
+    input        reset,          // Synchronous active-high reset
+    input        enable,
+    input  [9:0] rx_code,        // rx_code[0]=a, rx_code[5]=i, rx_code[9]=j
+    output reg [7:0] data_out,
+    output reg   k_out,
+    output       code_invalid,
+    output       disparity_error,
+    output reg   rd_out          // 0=negative running disparity, 1=positive
+);
+
+    reg       decode_valid;
+    reg [1:0] allowed_rd;
+    reg [3:0] ones;
+    integer bit_index;
+
+    // Complete valid-code lookup. allowed_rd[0] applies to RD-,
+    // and allowed_rd[1] applies to RD+ before the current symbol.
+    always @(*) begin
+        data_out    = 8'b0;
+        k_out       = 1'b0;
+        decode_valid = 1'b1;
+        allowed_rd  = 2'b00;
+
+        case (rx_code)
+            10'h04b: begin data_out = 8'heb; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h04d: begin data_out = 8'hed; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h04e: begin data_out = 8'hee; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h057: begin data_out = 8'hf7; k_out = 1'b1; allowed_rd = 2'b01; end
+            10'h05b: begin data_out = 8'hfb; k_out = 1'b1; allowed_rd = 2'b01; end
+            10'h05d: begin data_out = 8'hfd; k_out = 1'b1; allowed_rd = 2'b01; end
+            10'h05e: begin data_out = 8'hfe; k_out = 1'b1; allowed_rd = 2'b01; end
+            10'h07c: begin data_out = 8'hfc; k_out = 1'b1; allowed_rd = 2'b01; end
+            10'h08b: begin data_out = 8'h0b; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h08d: begin data_out = 8'h0d; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h08e: begin data_out = 8'h0e; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h093: begin data_out = 8'h13; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h095: begin data_out = 8'h15; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h096: begin data_out = 8'h16; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h097: begin data_out = 8'h17; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h099: begin data_out = 8'h19; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h09a: begin data_out = 8'h1a; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h09b: begin data_out = 8'h1b; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h09c: begin data_out = 8'h1c; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h09d: begin data_out = 8'h1d; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h09e: begin data_out = 8'h1e; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h0a3: begin data_out = 8'h03; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h0a5: begin data_out = 8'h05; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h0a6: begin data_out = 8'h06; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h0a7: begin data_out = 8'h08; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h0a9: begin data_out = 8'h09; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h0aa: begin data_out = 8'h0a; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h0ab: begin data_out = 8'h04; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h0ac: begin data_out = 8'h0c; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h0ad: begin data_out = 8'h02; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h0ae: begin data_out = 8'h01; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h0b1: begin data_out = 8'h11; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h0b2: begin data_out = 8'h12; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h0b3: begin data_out = 8'h18; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h0b4: begin data_out = 8'h14; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h0b5: begin data_out = 8'h1f; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h0b6: begin data_out = 8'h10; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h0b8: begin data_out = 8'h07; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h0b9: begin data_out = 8'h00; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h0ba: begin data_out = 8'h0f; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h0bc: begin data_out = 8'h1c; k_out = 1'b1; allowed_rd = 2'b01; end
+            10'h0c3: begin data_out = 8'h7c; k_out = 1'b1; allowed_rd = 2'b10; end
+            10'h0c5: begin data_out = 8'h6f; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h0c6: begin data_out = 8'h60; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h0c7: begin data_out = 8'h67; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h0c9: begin data_out = 8'h70; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h0ca: begin data_out = 8'h7f; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h0cb: begin data_out = 8'h6b; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h0cc: begin data_out = 8'h78; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h0cd: begin data_out = 8'h6d; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h0ce: begin data_out = 8'h6e; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h0d1: begin data_out = 8'h61; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h0d2: begin data_out = 8'h62; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h0d3: begin data_out = 8'h73; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h0d4: begin data_out = 8'h64; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h0d5: begin data_out = 8'h75; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h0d6: begin data_out = 8'h76; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h0d8: begin data_out = 8'h68; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h0d9: begin data_out = 8'h79; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h0da: begin data_out = 8'h7a; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h0dc: begin data_out = 8'h7c; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h0e1: begin data_out = 8'h7e; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h0e2: begin data_out = 8'h7d; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h0e3: begin data_out = 8'h63; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h0e4: begin data_out = 8'h7b; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h0e5: begin data_out = 8'h65; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h0e6: begin data_out = 8'h66; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h0e8: begin data_out = 8'h77; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h0e9: begin data_out = 8'h69; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h0ea: begin data_out = 8'h6a; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h0ec: begin data_out = 8'h6c; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h0f1: begin data_out = 8'h71; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h0f2: begin data_out = 8'h72; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h0f4: begin data_out = 8'h74; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h10b: begin data_out = 8'h8b; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h10d: begin data_out = 8'h8d; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h10e: begin data_out = 8'h8e; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h113: begin data_out = 8'h93; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h115: begin data_out = 8'h95; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h116: begin data_out = 8'h96; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h117: begin data_out = 8'h97; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h119: begin data_out = 8'h99; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h11a: begin data_out = 8'h9a; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h11b: begin data_out = 8'h9b; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h11c: begin data_out = 8'h9c; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h11d: begin data_out = 8'h9d; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h11e: begin data_out = 8'h9e; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h123: begin data_out = 8'h83; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h125: begin data_out = 8'h85; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h126: begin data_out = 8'h86; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h127: begin data_out = 8'h88; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h129: begin data_out = 8'h89; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h12a: begin data_out = 8'h8a; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h12b: begin data_out = 8'h84; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h12c: begin data_out = 8'h8c; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h12d: begin data_out = 8'h82; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h12e: begin data_out = 8'h81; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h131: begin data_out = 8'h91; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h132: begin data_out = 8'h92; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h133: begin data_out = 8'h98; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h134: begin data_out = 8'h94; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h135: begin data_out = 8'h9f; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h136: begin data_out = 8'h90; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h138: begin data_out = 8'h87; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h139: begin data_out = 8'h80; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h13a: begin data_out = 8'h8f; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h13c: begin data_out = 8'h9c; k_out = 1'b1; allowed_rd = 2'b01; end
+            10'h143: begin data_out = 8'h5c; k_out = 1'b1; allowed_rd = 2'b10; end
+            10'h145: begin data_out = 8'haf; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h146: begin data_out = 8'ha0; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h147: begin data_out = 8'ha7; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h149: begin data_out = 8'hb0; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h14a: begin data_out = 8'hbf; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h14b: begin data_out = 8'hab; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h14c: begin data_out = 8'hb8; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h14d: begin data_out = 8'had; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h14e: begin data_out = 8'hae; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h151: begin data_out = 8'ha1; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h152: begin data_out = 8'ha2; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h153: begin data_out = 8'hb3; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h154: begin data_out = 8'ha4; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h155: begin data_out = 8'hb5; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h156: begin data_out = 8'hb6; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h157: begin data_out = 8'hb7; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h158: begin data_out = 8'ha8; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h159: begin data_out = 8'hb9; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h15a: begin data_out = 8'hba; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h15b: begin data_out = 8'hbb; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h15c: begin data_out = 8'hbc; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h15d: begin data_out = 8'hbd; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h15e: begin data_out = 8'hbe; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h161: begin data_out = 8'hbe; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h162: begin data_out = 8'hbd; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h163: begin data_out = 8'ha3; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h164: begin data_out = 8'hbb; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h165: begin data_out = 8'ha5; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h166: begin data_out = 8'ha6; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h167: begin data_out = 8'ha8; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h168: begin data_out = 8'hb7; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h169: begin data_out = 8'ha9; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h16a: begin data_out = 8'haa; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h16b: begin data_out = 8'ha4; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h16c: begin data_out = 8'hac; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h16d: begin data_out = 8'ha2; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h16e: begin data_out = 8'ha1; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h171: begin data_out = 8'hb1; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h172: begin data_out = 8'hb2; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h173: begin data_out = 8'hb8; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h174: begin data_out = 8'hb4; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h175: begin data_out = 8'hbf; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h176: begin data_out = 8'hb0; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h178: begin data_out = 8'ha7; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h179: begin data_out = 8'ha0; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h17a: begin data_out = 8'haf; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h17c: begin data_out = 8'hbc; k_out = 1'b1; allowed_rd = 2'b01; end
+            10'h183: begin data_out = 8'h3c; k_out = 1'b1; allowed_rd = 2'b10; end
+            10'h185: begin data_out = 8'hcf; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h186: begin data_out = 8'hc0; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h187: begin data_out = 8'hc7; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h189: begin data_out = 8'hd0; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h18a: begin data_out = 8'hdf; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h18b: begin data_out = 8'hcb; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h18c: begin data_out = 8'hd8; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h18d: begin data_out = 8'hcd; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h18e: begin data_out = 8'hce; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h191: begin data_out = 8'hc1; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h192: begin data_out = 8'hc2; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h193: begin data_out = 8'hd3; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h194: begin data_out = 8'hc4; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h195: begin data_out = 8'hd5; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h196: begin data_out = 8'hd6; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h197: begin data_out = 8'hd7; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h198: begin data_out = 8'hc8; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h199: begin data_out = 8'hd9; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h19a: begin data_out = 8'hda; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h19b: begin data_out = 8'hdb; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h19c: begin data_out = 8'hdc; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h19d: begin data_out = 8'hdd; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h19e: begin data_out = 8'hde; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h1a1: begin data_out = 8'hde; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h1a2: begin data_out = 8'hdd; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h1a3: begin data_out = 8'hc3; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h1a4: begin data_out = 8'hdb; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h1a5: begin data_out = 8'hc5; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h1a6: begin data_out = 8'hc6; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h1a7: begin data_out = 8'hc8; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h1a8: begin data_out = 8'hd7; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h1a9: begin data_out = 8'hc9; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h1aa: begin data_out = 8'hca; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h1ab: begin data_out = 8'hc4; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h1ac: begin data_out = 8'hcc; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h1ad: begin data_out = 8'hc2; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h1ae: begin data_out = 8'hc1; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h1b1: begin data_out = 8'hd1; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h1b2: begin data_out = 8'hd2; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h1b3: begin data_out = 8'hd8; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h1b4: begin data_out = 8'hd4; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h1b5: begin data_out = 8'hdf; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h1b6: begin data_out = 8'hd0; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h1b8: begin data_out = 8'hc7; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h1b9: begin data_out = 8'hc0; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h1ba: begin data_out = 8'hcf; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h1bc: begin data_out = 8'hdc; k_out = 1'b1; allowed_rd = 2'b01; end
+            10'h1c5: begin data_out = 8'hef; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h1c6: begin data_out = 8'he0; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h1c7: begin data_out = 8'he7; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h1c9: begin data_out = 8'hf0; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h1ca: begin data_out = 8'hff; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h1cb: begin data_out = 8'heb; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h1cc: begin data_out = 8'hf8; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h1cd: begin data_out = 8'hed; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h1ce: begin data_out = 8'hee; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h1d1: begin data_out = 8'he1; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h1d2: begin data_out = 8'he2; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h1d3: begin data_out = 8'hf3; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h1d4: begin data_out = 8'he4; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h1d5: begin data_out = 8'hf5; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h1d6: begin data_out = 8'hf6; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h1d8: begin data_out = 8'he8; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h1d9: begin data_out = 8'hf9; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h1da: begin data_out = 8'hfa; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h1dc: begin data_out = 8'hfc; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h1e1: begin data_out = 8'hfe; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h1e2: begin data_out = 8'hfd; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h1e3: begin data_out = 8'he3; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h1e4: begin data_out = 8'hfb; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h1e5: begin data_out = 8'he5; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h1e6: begin data_out = 8'he6; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h1e8: begin data_out = 8'hf7; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h1e9: begin data_out = 8'he9; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h1ea: begin data_out = 8'hea; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h1ec: begin data_out = 8'hec; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h213: begin data_out = 8'hf3; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h215: begin data_out = 8'hf5; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h216: begin data_out = 8'hf6; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h217: begin data_out = 8'hf7; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h219: begin data_out = 8'hf9; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h21a: begin data_out = 8'hfa; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h21b: begin data_out = 8'hfb; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h21c: begin data_out = 8'hfc; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h21d: begin data_out = 8'hfd; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h21e: begin data_out = 8'hfe; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h223: begin data_out = 8'he3; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h225: begin data_out = 8'he5; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h226: begin data_out = 8'he6; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h227: begin data_out = 8'he8; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h229: begin data_out = 8'he9; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h22a: begin data_out = 8'hea; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h22b: begin data_out = 8'he4; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h22c: begin data_out = 8'hec; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h22d: begin data_out = 8'he2; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h22e: begin data_out = 8'he1; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h231: begin data_out = 8'hf1; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h232: begin data_out = 8'hf2; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h233: begin data_out = 8'hf8; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h234: begin data_out = 8'hf4; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h235: begin data_out = 8'hff; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h236: begin data_out = 8'hf0; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h238: begin data_out = 8'he7; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h239: begin data_out = 8'he0; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h23a: begin data_out = 8'hef; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h243: begin data_out = 8'hdc; k_out = 1'b1; allowed_rd = 2'b10; end
+            10'h245: begin data_out = 8'h2f; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h246: begin data_out = 8'h20; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h247: begin data_out = 8'h27; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h249: begin data_out = 8'h30; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h24a: begin data_out = 8'h3f; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h24b: begin data_out = 8'h2b; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h24c: begin data_out = 8'h38; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h24d: begin data_out = 8'h2d; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h24e: begin data_out = 8'h2e; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h251: begin data_out = 8'h21; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h252: begin data_out = 8'h22; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h253: begin data_out = 8'h33; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h254: begin data_out = 8'h24; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h255: begin data_out = 8'h35; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h256: begin data_out = 8'h36; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h257: begin data_out = 8'h37; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h258: begin data_out = 8'h28; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h259: begin data_out = 8'h39; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h25a: begin data_out = 8'h3a; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h25b: begin data_out = 8'h3b; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h25c: begin data_out = 8'h3c; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h25d: begin data_out = 8'h3d; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h25e: begin data_out = 8'h3e; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h261: begin data_out = 8'h3e; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h262: begin data_out = 8'h3d; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h263: begin data_out = 8'h23; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h264: begin data_out = 8'h3b; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h265: begin data_out = 8'h25; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h266: begin data_out = 8'h26; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h267: begin data_out = 8'h28; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h268: begin data_out = 8'h37; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h269: begin data_out = 8'h29; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h26a: begin data_out = 8'h2a; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h26b: begin data_out = 8'h24; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h26c: begin data_out = 8'h2c; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h26d: begin data_out = 8'h22; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h26e: begin data_out = 8'h21; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h271: begin data_out = 8'h31; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h272: begin data_out = 8'h32; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h273: begin data_out = 8'h38; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h274: begin data_out = 8'h34; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h275: begin data_out = 8'h3f; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h276: begin data_out = 8'h30; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h278: begin data_out = 8'h27; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h279: begin data_out = 8'h20; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h27a: begin data_out = 8'h2f; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h27c: begin data_out = 8'h3c; k_out = 1'b1; allowed_rd = 2'b01; end
+            10'h283: begin data_out = 8'hbc; k_out = 1'b1; allowed_rd = 2'b10; end
+            10'h285: begin data_out = 8'h4f; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h286: begin data_out = 8'h40; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h287: begin data_out = 8'h47; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h289: begin data_out = 8'h50; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h28a: begin data_out = 8'h5f; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h28b: begin data_out = 8'h4b; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h28c: begin data_out = 8'h58; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h28d: begin data_out = 8'h4d; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h28e: begin data_out = 8'h4e; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h291: begin data_out = 8'h41; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h292: begin data_out = 8'h42; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h293: begin data_out = 8'h53; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h294: begin data_out = 8'h44; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h295: begin data_out = 8'h55; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h296: begin data_out = 8'h56; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h297: begin data_out = 8'h57; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h298: begin data_out = 8'h48; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h299: begin data_out = 8'h59; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h29a: begin data_out = 8'h5a; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h29b: begin data_out = 8'h5b; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h29c: begin data_out = 8'h5c; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h29d: begin data_out = 8'h5d; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h29e: begin data_out = 8'h5e; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h2a1: begin data_out = 8'h5e; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h2a2: begin data_out = 8'h5d; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h2a3: begin data_out = 8'h43; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h2a4: begin data_out = 8'h5b; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h2a5: begin data_out = 8'h45; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h2a6: begin data_out = 8'h46; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h2a7: begin data_out = 8'h48; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h2a8: begin data_out = 8'h57; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h2a9: begin data_out = 8'h49; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h2aa: begin data_out = 8'h4a; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h2ab: begin data_out = 8'h44; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h2ac: begin data_out = 8'h4c; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h2ad: begin data_out = 8'h42; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h2ae: begin data_out = 8'h41; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h2b1: begin data_out = 8'h51; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h2b2: begin data_out = 8'h52; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h2b3: begin data_out = 8'h58; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h2b4: begin data_out = 8'h54; k_out = 1'b0; allowed_rd = 2'b11; end
+            10'h2b5: begin data_out = 8'h5f; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h2b6: begin data_out = 8'h50; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h2b8: begin data_out = 8'h47; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h2b9: begin data_out = 8'h40; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h2ba: begin data_out = 8'h4f; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h2bc: begin data_out = 8'h5c; k_out = 1'b1; allowed_rd = 2'b01; end
+            10'h2c3: begin data_out = 8'h9c; k_out = 1'b1; allowed_rd = 2'b10; end
+            10'h2c5: begin data_out = 8'h8f; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h2c6: begin data_out = 8'h80; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h2c7: begin data_out = 8'h87; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h2c9: begin data_out = 8'h90; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h2ca: begin data_out = 8'h9f; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h2cb: begin data_out = 8'h8b; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h2cc: begin data_out = 8'h98; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h2cd: begin data_out = 8'h8d; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h2ce: begin data_out = 8'h8e; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h2d1: begin data_out = 8'h81; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h2d2: begin data_out = 8'h82; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h2d3: begin data_out = 8'h93; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h2d4: begin data_out = 8'h84; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h2d5: begin data_out = 8'h95; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h2d6: begin data_out = 8'h96; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h2d8: begin data_out = 8'h88; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h2d9: begin data_out = 8'h99; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h2da: begin data_out = 8'h9a; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h2dc: begin data_out = 8'h9c; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h2e1: begin data_out = 8'h9e; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h2e2: begin data_out = 8'h9d; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h2e3: begin data_out = 8'h83; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h2e4: begin data_out = 8'h9b; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h2e5: begin data_out = 8'h85; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h2e6: begin data_out = 8'h86; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h2e8: begin data_out = 8'h97; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h2e9: begin data_out = 8'h89; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h2ea: begin data_out = 8'h8a; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h2ec: begin data_out = 8'h8c; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h2f1: begin data_out = 8'h91; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h2f2: begin data_out = 8'h92; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h2f4: begin data_out = 8'h94; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h30b: begin data_out = 8'h6b; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h30d: begin data_out = 8'h6d; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h30e: begin data_out = 8'h6e; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h313: begin data_out = 8'h73; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h315: begin data_out = 8'h75; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h316: begin data_out = 8'h76; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h317: begin data_out = 8'h77; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h319: begin data_out = 8'h79; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h31a: begin data_out = 8'h7a; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h31b: begin data_out = 8'h7b; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h31c: begin data_out = 8'h7c; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h31d: begin data_out = 8'h7d; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h31e: begin data_out = 8'h7e; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h323: begin data_out = 8'h63; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h325: begin data_out = 8'h65; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h326: begin data_out = 8'h66; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h327: begin data_out = 8'h68; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h329: begin data_out = 8'h69; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h32a: begin data_out = 8'h6a; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h32b: begin data_out = 8'h64; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h32c: begin data_out = 8'h6c; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h32d: begin data_out = 8'h62; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h32e: begin data_out = 8'h61; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h331: begin data_out = 8'h71; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h332: begin data_out = 8'h72; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h333: begin data_out = 8'h78; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h334: begin data_out = 8'h74; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h335: begin data_out = 8'h7f; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h336: begin data_out = 8'h70; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h338: begin data_out = 8'h67; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h339: begin data_out = 8'h60; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h33a: begin data_out = 8'h6f; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h33c: begin data_out = 8'h7c; k_out = 1'b1; allowed_rd = 2'b01; end
+            10'h343: begin data_out = 8'h1c; k_out = 1'b1; allowed_rd = 2'b10; end
+            10'h345: begin data_out = 8'h0f; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h346: begin data_out = 8'h00; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h347: begin data_out = 8'h07; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h349: begin data_out = 8'h10; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h34a: begin data_out = 8'h1f; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h34b: begin data_out = 8'h0b; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h34c: begin data_out = 8'h18; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h34d: begin data_out = 8'h0d; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h34e: begin data_out = 8'h0e; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h351: begin data_out = 8'h01; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h352: begin data_out = 8'h02; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h353: begin data_out = 8'h13; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h354: begin data_out = 8'h04; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h355: begin data_out = 8'h15; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h356: begin data_out = 8'h16; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h358: begin data_out = 8'h08; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h359: begin data_out = 8'h19; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h35a: begin data_out = 8'h1a; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h35c: begin data_out = 8'h1c; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h361: begin data_out = 8'h1e; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h362: begin data_out = 8'h1d; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h363: begin data_out = 8'h03; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h364: begin data_out = 8'h1b; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h365: begin data_out = 8'h05; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h366: begin data_out = 8'h06; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h368: begin data_out = 8'h17; k_out = 1'b0; allowed_rd = 2'b10; end
+            10'h369: begin data_out = 8'h09; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h36a: begin data_out = 8'h0a; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h36c: begin data_out = 8'h0c; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h371: begin data_out = 8'h11; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h372: begin data_out = 8'h12; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h374: begin data_out = 8'h14; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h383: begin data_out = 8'hfc; k_out = 1'b1; allowed_rd = 2'b10; end
+            10'h3a1: begin data_out = 8'hfe; k_out = 1'b1; allowed_rd = 2'b10; end
+            10'h3a2: begin data_out = 8'hfd; k_out = 1'b1; allowed_rd = 2'b10; end
+            10'h3a4: begin data_out = 8'hfb; k_out = 1'b1; allowed_rd = 2'b10; end
+            10'h3a8: begin data_out = 8'hf7; k_out = 1'b1; allowed_rd = 2'b10; end
+            10'h3b1: begin data_out = 8'hf1; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h3b2: begin data_out = 8'hf2; k_out = 1'b0; allowed_rd = 2'b01; end
+            10'h3b4: begin data_out = 8'hf4; k_out = 1'b0; allowed_rd = 2'b01; end
+            default: decode_valid = 1'b0;
+        endcase
+    end
+
+    assign code_invalid = !decode_valid;
+    assign disparity_error = decode_valid && !allowed_rd[rd_out];
+
+    always @(*) begin
+        ones = 4'd0;
+        for (bit_index = 0; bit_index < 10; bit_index = bit_index + 1)
+            ones = ones + {3'b000, rx_code[bit_index]};
+    end
+
+    always @(posedge clk) begin
+        if (reset)
+            rd_out <= 1'b0;
+        else if (enable && decode_valid) begin
+            if (ones > 4'd5)
+                rd_out <= 1'b1;
+            else if (ones < 4'd5)
+                rd_out <= 1'b0;
+        end
+    end
+
+endmodule

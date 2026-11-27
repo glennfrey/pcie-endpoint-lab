@@ -76,8 +76,18 @@ For UVM, place RX and TX interfaces in separate agents. Use a passive completion
 | D43 | Integrated CfgRd0 | Read Device/Vendor ID through Data Link | CplD headers/payload and outbound sequence/LCRC pass |
 | D44 | Integrated memory | Write/read four DWORDs through Data Link | Posted data commits and CplD returns exact payload |
 | D45 | Integrated corruption | Corrupt MRd, retransmit it, stall CplD link | NAK/no premature CplD, exact-once retry, stable outbound stall |
+| D46 | PCS training | Connect two PCS instances bidirectionally | COM alignment, complete TS1/TS2 fields, abstract LTSSM reaches L0 |
+| D47 | PCS framing | Send one raw Data Link frame through 8b/10b | STP/END, byte ordering, SOP/EOP and halfwords match |
+| D48 | PCS backpressure | Stall the receiving Data Link interface | Output valid/SOP/EOP/data remain stable; no overflow |
+| D49 | Consecutive PCS frames | Send two frames after an earlier transfer | Exact boundaries and payload; no idle-data leakage into frames |
+| D50 | PCS code-error recovery | Inject an invalid 10-bit code | Error count, loss/reacquisition of lock, bidirectional recovery |
+| D51 | PCS explicit retrain | Assert retrain, then send another frame | Recovery/L0 sequencing and correct post-recovery traffic |
+| D52 | PCS integrated enumeration | Train endpoint/host PCS, then send CfgWr0 | BAR0 and Command update through the complete TL/DLL/PCS path |
+| D53 | PCS integrated CfgRd0 | Read Device/Vendor ID through PCS | CplD fields, payload, sequence and LCRC pass |
+| D54 | PCS integrated memory | Write/read four DWORDs through PCS | Posted commit and exact CplD readback |
+| D55 | PCS integrated corruption | Corrupt MRd LCRC, retransmit and stall CplD | NAK/replay, exact-once completion, stable PCS RX head |
 
-The current regression contains 32 directed test groups: 19 Transaction Layer, 9 standalone Data Link and 4 integrated tests. The original Transaction Layer scenarios enumerate through CfgWr0 rather than forcing configuration pins. The Data Link scenarios use two connected instances with explicit ACK suppression, frame dropping, LCRC corruption and raw-frame injection. The integrated monitor independently checks outbound LCRC and sequence continuity. Remaining scenarios are assignments rather than claimed passing coverage.
+The current regression contains 42 directed test groups: 19 Transaction Layer, 9 standalone Data Link, 4 Data Link-integrated, 6 standalone PCS and 4 PCS-integrated tests. The separate codec test checks known encodings and exhaustively loops back all 256 data symbols and 12 control symbols in both initial running-disparity states, including directed error cases: 797 checked loopback symbols. The original Transaction Layer scenarios enumerate through CfgWr0 rather than forcing configuration pins. Both integrated monitors independently check outbound LCRC and sequence continuity. Remaining scenarios are assignments rather than claimed passing coverage.
 
 ## 4. Constrained-random stimulus
 
@@ -130,8 +140,10 @@ Minimum assertion set:
 - Data Link TL/link/DLLP outputs remain stable during backpressure.
 - Retry occupancy never exceeds `RETRY_DEPTH`, and `link_active` implies `dl_up`.
 - Cover ACK, NAK, replay, LCRC error, duplicate, future sequence and retry-full events.
+- PCS Data Link-facing outputs remain stable during backpressure; link-up implies L0 and COM alignment.
+- Cover Detect/Polling/Configuration/L0/Recovery, framed starts/ends, PCS stalls, code errors and disparity errors.
 
-The supplied Transaction Layer and Data Link SVA files are starters, not complete sign-off coverage.
+The supplied Transaction Layer, Data Link and PCS SVA files are starters, not complete sign-off coverage.
 
 ## 7. Functional coverage
 
@@ -149,6 +161,9 @@ Cover:
 - Crosses of request type × length × BAR result and error × previous/next state.
 - Data Link DLLP type, sequence value, retry occupancy, replay/error events and link/TL stalls.
 - Cross retry occupancy with replay to distinguish initial transmission from recovery.
+- Every codec data/control symbol in both initial RD states, invalid K, invalid code and disparity violation.
+- LTSSM state, COM alignment, STP/END and SOP/EOP positions, PCS backpressure and each PCS error counter.
+- Cross LTSSM state with alignment and packet traffic to expose stale lock or framing state.
 
 Do not mark a legitimate scenario as illegal merely to make coverage easier. Review the supplied coverage example and adapt it to your actual stimulus and supported features.
 

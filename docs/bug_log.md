@@ -79,3 +79,13 @@
 **Fix:** Accept ACK/NAK before a pending packet's first beat as well as between packets. On NAK, cancel the zero-beat start, clear TX position, and reload replay from the first unacknowledged entry. Gate normal TX startup during that NAK update.
 
 **Evidence:** The directed two-lost-TLP/future-TLP test now replays all three outstanding frames, delivers each exactly once and drains retry occupancy. Verilator remains warning-free.
+
+## B09 — First PCS integration omitted STP-derived SOP
+
+**Symptom:** The first PCS-integrated configuration frame reached the Data Link with correct halfwords, EOP and LCRC, but `next_rx_seq` remained zero and BAR0 was never programmed.
+
+**Root cause:** The initial PCS-to-Data-Link interface carried EOP but tied Data Link SOP low. The Data Link correctly ignored all halfwords because no packet start was observed. The standalone PCS scoreboard initially checked only data/EOP, so it did not expose the missing metadata.
+
+**Fix:** Derive SOP from STP, retain it with the first delayed halfword, store SOP alongside data/EOP in the PCS FIFO, and connect it to the Data Link. The PCS-integrated monitor now checks outbound SOP as well.
+
+**Evidence:** Enumeration, CfgRd0, four-DWORD MWr/MRd readback, corrupted-MRd NAK/replay and outbound backpressure all pass through two trained PCS instances. The original 32 Phase 0–2 groups and standalone PCS regression also pass.

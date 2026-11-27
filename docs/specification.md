@@ -1,10 +1,10 @@
-# Endpoint and Educational Data Link Specification
+# Endpoint, Educational Data Link and PCS Specification
 
 ## 1. Scope
 
 The Transaction Layer is a single-function, single-VC educational endpoint target operating on 32-bit TLP stream interfaces. It supports selected Type 0 Configuration Read/Write requests, aligned 32-bit-address 3DW Memory Read/Write requests, and successful Completion with Data (CplD) responses.
 
-`pcie_ep_dll_top` adds the educational Data Link described in Section 12 and exposes 16-bit link streams plus a validated DLLP sideband. `pcie_ep_top` remains the standalone 32-bit Transaction Layer top.
+`pcie_ep_dll_top` adds the educational Data Link described in Section 12 and exposes 16-bit link streams plus a validated DLLP sideband. `pcie_ep_pcs_top` adds the Gen1 x1 PCS described in Section 13 and exposes one 10-bit code group per clock in each direction. `pcie_ep_top` remains the standalone 32-bit Transaction Layer top.
 
 The design is not a complete PCIe controller and makes no claim of PCI-SIG compliance.
 
@@ -132,7 +132,7 @@ Active-low asynchronous reset clears protocol state, packet counters, completion
 
 ## 10. Intentional non-goals
 
-The Transaction Layer does not implement 64-bit addressing, I/O/atomic/message TLPs, Type 1 configuration requests, PCIe capability structures, completion timeout, multiple outstanding requests, ordering/QoS, TC/VC mapping, ECRC, power management, MSI/MSI-X, AER, or compliance testing. The Data Link limitations are listed separately below. LTSSM and physical coding remain unimplemented.
+The Transaction Layer does not implement 64-bit addressing, I/O/atomic/message TLPs, Type 1 configuration requests, PCIe capability structures, completion timeout, multiple outstanding requests, ordering/QoS, TC/VC mapping, ECRC, power management, MSI/MSI-X, AER, or compliance testing. The Data Link and PCS limitations are listed separately below.
 
 Every extension must begin with a written rule reference and corresponding tests; do not infer complete protocol behavior from this simplified model.
 
@@ -183,3 +183,45 @@ These public implementation documents supplement, rather than replace, the gover
 ### Data Link non-goals
 
 The sideband is assumed to contain already validated DLLPs. The design does not implement DLLP CRC-16, physical DLLP symbols/framing, ACK latency/replay timers, Posted or Non-Posted flow-control classes, infinite-credit encodings, link power states, FC arbitration rules, or a complete standards-compliant ACK/NAK scheduler. The behavioral interface is for architecture education and verification practice, not interoperability with a PCIe PHY or root complex.
+
+## 13. Educational Gen1 x1 PCS
+
+### Code-group interface and 8b/10b
+
+- `pcie_ep_pcs_top` exposes `phy_tx_valid/phy_tx_code` and `phy_rx_valid/phy_rx_code`. One valid 10-bit code group is transferred per clock; no serial clock or analog behavior is modeled.
+- The codec supports all 256 data symbols and control symbols K28.0 through K28.7, K23.7, K27.7, K29.7 and K30.7. An unsupported K request is flagged and does not update encoder running disparity.
+- Code bit 0 is transmission bit `a`, bit 5 is `i`, and bit 9 is `j`. Six-bit and four-bit subcodes use the current RD, including the alternate D.x.A7 cases required to limit run length.
+- Reset establishes negative RD. Valid non-neutral code groups toggle RD; neutral groups retain it. The decoder reports an unknown code through `code_error_count` and a legal code used with the wrong starting RD through `disparity_error_count`. Decoder RD does not change for an invalid code.
+
+### COM alignment and ordered sets
+
+- The input abstraction is already symbol-synchronous. `rx_aligned` is therefore symbol lock acquired from a valid COM (K28.5), not evidence of serial CDR or bit-slip implementation.
+- Before alignment, packet/training parsing is disabled while valid codes continue to train decoder RD. A code or disparity error clears alignment. Another valid COM is required to reacquire it.
+- TS1 and TS2 contain 16 symbols: COM, link number, lane number, N_FTS, rate identifier, training control, and ten copies of D10.2 or D5.2 respectively. This implementation transmits link 0, lane 0, N_FTS 3, Gen1 rate identifier `01h`, and zero training control.
+- The receiver restarts a training candidate at every COM, checks the rate bit and repeated identifiers, and only then produces a TS1/TS2 event.
+
+### Abstract LTSSM
+
+| State | Transmitter | Forward transition |
+|---|---|---|
+| Detect | Idle data | Unconditionally advances to Polling when enabled |
+| Polling | TS1 | Four complete received TS1 ordered sets |
+| Configuration | TS2 | Four complete received TS2 ordered sets |
+| L0 | Idle data or STP/END-framed Data Link frames | Error, explicit retrain or received TS1 enters Recovery |
+| Recovery | TS1 | Four complete received TS1 ordered sets return to L0 |
+
+`link_up` is asserted only in L0 and drives the Phase 2 `dl_up`. This state machine omits specification timers, lane/link negotiation, Loopback, Hot Reset, Disabled, power states, and many transition rules. It tests architectural sequencing only.
+
+### STP/END transport
+
+- In L0, an accepted Data Link transmit halfword launches STP (K27.7), followed by the unchanged Phase 2 frame. Each 16-bit halfword is sent low byte then high byte. END (K29.7) follows the final halfword.
+- The Data Link frame therefore remains `{4'b0, Seq[11:0]}`, TLP high/low halfwords and LCRC high/low halfwords. PCS does not recalculate or modify sequence/LCRC fields.
+- No idle symbols are inserted between STP and END. The next non-final halfword is accepted while the current high byte is emitted. A missing halfword terminates the educational frame and increments `tx_underflow_count`.
+- Outside frames, D0.0 idle data is transmitted. SKP ordered sets and clock-tolerance compensation are not implemented.
+- On receive, STP starts packet collection. Data bytes form halfwords; the most recent halfword is retained until another halfword or END determines its EOP value. STP-derived SOP, EOP and data enter an 80-entry FIFO.
+- The FIFO holds one complete maximum 67-halfword Phase 2 frame. Data Link backpressure holds its head stable. If a push is required while full, the remainder of that PCS packet is dropped and `rx_overflow_count` increments; the bounded interface does not apply backpressure into 8b/10b.
+- COM or an unexpected control symbol inside a packet aborts collection. Malformed boundaries increment `framing_error_count`. Link-down, retrain and code errors clear partial packet/FIFO state.
+
+### PCS non-goals
+
+The PCS does not implement serial PMA, CDR, arbitrary serial-bit alignment, elasticity/SKP handling, scrambling used by later PCIe generations, 128b/130b coding, electrical idle, receiver detection, multi-lane deskew, physical DLLP framing, EDB/EDS framing, or interoperability/compliance claims. The validated ACK/NAK/InitFC/UpdateFC sideband remains separate from the 10-bit interface. Phase 4 is intended to add a behavioral PMA/channel and explicit serial alignment before any serial end-to-end claim.
