@@ -1,10 +1,12 @@
-# Endpoint Specification
+# Endpoint and Educational Data Link Specification
 
 ## 1. Scope
 
-The DUT is a single-function, single-VC educational endpoint target operating on 32-bit TLP stream interfaces. It supports selected Type 0 Configuration Read/Write requests, aligned 32-bit-address 3DW Memory Read/Write requests, and successful Completion with Data (CplD) responses.
+The Transaction Layer is a single-function, single-VC educational endpoint target operating on 32-bit TLP stream interfaces. It supports selected Type 0 Configuration Read/Write requests, aligned 32-bit-address 3DW Memory Read/Write requests, and successful Completion with Data (CplD) responses.
 
-The design is an educational Transaction Layer subset. It is not a complete PCIe controller and makes no claim of PCI-SIG compliance.
+`pcie_ep_dll_top` adds the educational Data Link described in Section 12 and exposes 16-bit link streams plus a validated DLLP sideband. `pcie_ep_top` remains the standalone 32-bit Transaction Layer top.
+
+The design is not a complete PCIe controller and makes no claim of PCI-SIG compliance.
 
 ## 2. Stream protocol
 
@@ -122,7 +124,7 @@ Configuration Writes and Memory Writes are posted and do not produce completions
 - Credits are consumed when the first TX beat is accepted, reserving sufficient credits for the complete completion.
 - `fc_update_valid` supplies new **cumulative** CplH/CplD credit limits, abstracting fields carried by an UpdateFC DLLP. It does not supply incremental credits.
 - Independent limit and consumption counters preserve simultaneous updates and consumption. Available credits are the modular subtraction of consumed credits from the current limit.
-- DLLP encoding, flow-control initialization sequencing and link-level exchange remain outside the current model.
+- In the integrated top, selected UpdateFC-Cpl sideband messages drive these inputs. Physical DLLP encoding and Posted/Non-Posted credit classes remain outside the model.
 
 ## 9. Reset
 
@@ -130,7 +132,7 @@ Active-low asynchronous reset clears protocol state, packet counters, completion
 
 ## 10. Intentional non-goals
 
-The current model does not implement 64-bit addressing, I/O/atomic/message TLPs, Type 1 configuration requests, PCIe capability structures, completion timeout, multiple outstanding requests, ordering/QoS, TC/VC mapping, ECRC, DLLPs, sequence numbers, LCRC, retry, LTSSM, physical coding, power management, MSI/MSI-X, AER, or compliance testing.
+The Transaction Layer does not implement 64-bit addressing, I/O/atomic/message TLPs, Type 1 configuration requests, PCIe capability structures, completion timeout, multiple outstanding requests, ordering/QoS, TC/VC mapping, ECRC, power management, MSI/MSI-X, AER, or compliance testing. The Data Link limitations are listed separately below. LTSSM and physical coding remain unimplemented.
 
 Every extension must begin with a written rule reference and corresponding tests; do not infer complete protocol behavior from this simplified model.
 
@@ -140,3 +142,44 @@ Every extension must begin with a written rule reference and corresponding tests
 - AMD PG346, *Requester Request Descriptor Formats*, request-field descriptions: https://docs.amd.com/r/en-US/pg346-cpm-pcie/Requester-Request-Descriptor-Formats
 
 These public implementation documents supplement, rather than replace, the governing PCI and PCI Express specifications.
+
+## 12. Educational Data Link
+
+### Interfaces and framing
+
+- `pcie_data_link` connects 32-bit Transaction Layer streams to 16-bit link streams with `valid/ready/sop/eop` handshakes.
+- A link frame contains `{4'b0, Seq[11:0]}`, each TLP DWORD as high then low halfword, and the complemented 32-bit LCRC as high then low halfword.
+- A three-DWORD TLP therefore occupies nine link halfwords. The default maximum is 32 TLP DWORDs/67 link halfwords.
+- A new TL packet is accepted only with SOP. Once capture starts, the current packet can finish even if the retry buffer has become full.
+- Link RX and TL RX use complete-frame buffering; packets are not interleaved. A stalled output holds data and framing stable.
+
+### LCRC and receive sequence checks
+
+- The educational LCRC uses polynomial `0x04C11DB7`, initial value `0xFFFF_FFFF`, and complementation of the final calculated value.
+- The calculation covers the 16-bit sequence field and all TLP halfwords, excluding the received LCRC itself.
+- Bad LCRC, malformed length/parity and oversized frames are discarded and NAKed. `lcrc_error_count` counts this grouped bad-frame path, not only a distinct physical error type.
+- `next_rx_seq` identifies the next expected 12-bit sequence. An exact match is forwarded once and ACKed.
+- A sequence behind the expected value in modular 4096 space is a duplicate: it is ACKed again using the last good sequence but is not forwarded again.
+- A sequence ahead of expectation is discarded and NAKed without advancing `next_rx_seq`.
+
+### ACK, NAK and retry
+
+- `next_tx_seq` starts at zero after reset or `dl_up` deassertion. It increments only after a complete TL packet is captured.
+- Every retry entry stores the complete transmitted link frame, including sequence and LCRC, so replay does not recalculate either field.
+- The default retry depth is four. `retry_occupancy` counts captured but unacknowledged packets, and a new packet is backpressured when all entries are occupied.
+- ACK sequence numbers are cumulative. An ACK advances the acknowledgment pointer and releases every entry through the acknowledged sequence.
+- NAK sequence numbers identify the last good packet. Replay starts at the following sequence and includes all remaining unacknowledged entries.
+- There is no replay timer. Loss is detected only when a later valid frame exposes a sequence gap, a bad frame is received, or the environment injects NAK.
+- To keep this small model atomic, ACK/NAK are accepted outside TL capture and either between link packets or before a pending link packet's first beat. NAK cancels that zero-beat start and reloads the replay pointer. This is an intentional interface-scheduling simplification.
+
+### Selected flow-control exchange
+
+- `dl_up` enables the Data Link. After reset or link-down, the FC state returns to InitFC1 and sequence/retry state clears.
+- InitFC1-Cpl and InitFC2-Cpl sideband exchanges lead to `link_active`. The FC request retries periodically while initialization is incomplete.
+- UpdateFC-Cpl produces a one-cycle `fc_update_valid` with cumulative CplH/CplD limits for the Transaction Layer.
+- `local_update_valid` queues an UpdateFC-Cpl with the supplied local cumulative limits.
+- DLLP types are encoded on the abstract sideband as ACK=0, NAK=1, InitFC1=2, InitFC2=3 and UpdateFC=4.
+
+### Data Link non-goals
+
+The sideband is assumed to contain already validated DLLPs. The design does not implement DLLP CRC-16, physical DLLP symbols/framing, ACK latency/replay timers, Posted or Non-Posted flow-control classes, infinite-credit encodings, link power states, FC arbitration rules, or a complete standards-compliant ACK/NAK scheduler. The behavioral interface is for architecture education and verification practice, not interoperability with a PCIe PHY or root complex.

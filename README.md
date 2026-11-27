@@ -2,9 +2,9 @@
 
 ## 1. Purpose
 
-Build and verify a small **PCIe transaction-layer endpoint target with selected Type 0 configuration support**. The current model accepts CfgRd0/CfgWr0 and aligned 3DW Memory Read/Write TLPs, implements a programmable 256-byte BAR0 and Memory Space Enable, generates successful Completion with Data (CplD) packets, and gates completion transmission using cumulative completion header/data credit limits.
+Build and verify a small **educational PCIe endpoint with Transaction Layer and selected Data Link reliability support**. The Transaction Layer accepts CfgRd0/CfgWr0 and aligned 3DW Memory Read/Write TLPs, implements a programmable 256-byte BAR0 and Memory Space Enable, generates successful Completion with Data (CplD) packets, and gates completion transmission using cumulative completion header/data credit limits. The Data Link adds 12-bit sequence numbers, LCRC-protected framing, cumulative ACK, NAK-triggered replay, a bounded retry buffer, and selected InitFC/UpdateFC handling.
 
-This is an educational transaction-layer model, **not a complete PCIe controller** and not a claim of PCI-SIG compliance. The physical layer, SerDes, 8b/10b or 128b/130b coding, LTSSM, full Data Link Layer, PCIe capability structures, ordering rules, and UR/CRS error-completion behavior remain outside the current model.
+This is **not a complete PCIe controller** and not a claim of PCI-SIG compliance. DLLP CRC-16/wire encoding, a replay timer, Posted/Non-Posted flow-control classes, physical ordered sets, PCS/PMA, SerDes, 8b/10b or 128b/130b coding, LTSSM, PCIe capability structures, ordering rules, and UR/CRS error-completion behavior remain outside the current model.
 
 ## 2. Relationship to the VLSI for All course
 
@@ -24,6 +24,8 @@ Public course page: https://vlsiforall.in/web/Course/course_details_test?id=3688
 - Handle backpressure without losing or changing data.
 - Implement Type 0 configuration registers, BAR sizing/programming and Command control.
 - Implement BAR matching, request-length checks and target-memory behavior.
+- Add sequence/LCRC framing, cumulative ACK, NAK replay and bounded retry storage.
+- Bring up selected completion-credit InitFC1/InitFC2/UpdateFC exchanges.
 - Reason about buffering, packet bounds, Fmax, area and reset behavior.
 
 ### Design verification
@@ -37,7 +39,24 @@ Public course page: https://vlsiforall.in/web/Course/course_details_test?id=3688
 
 ## 4. Architecture
 
+`pcie_ep_dll_top` is the integrated Phase 2 top level. `pcie_ep_top` remains usable standalone for the original 32-bit Transaction Layer regression.
+
 ```text
+                         validated DLLP sideband
+                    ACK/NAK + selected InitFC/UpdateFC
+                                      │
+16-bit link RX/TX streams      ┌──────▼───────┐
+sequence + TLP halfwords + LCRC│ Data Link    │
+                              │ retry/replay │
+                              └──────┬───────┘
+                                     │ 32-bit ready/valid TLPs
+                              ┌──────▼───────┐
+                              │ Transaction  │
+                              │ Layer endpoint│
+                              └──────────────┘
+
+Transaction Layer internals:
+
                  RX TLP stream                      TX TLP stream
               valid/ready/sop/eop                valid/ready/sop/eop
                       │                                   ▲
@@ -83,6 +102,20 @@ The model uses one packet buffer and processes one request at a time. After vali
 | Other TLP types and BDFs | Detected as unsupported; dropped with a local error pulse |
 | UR/CRS completions | Not implemented; rejected requests are dropped rather than answered with error completions |
 
+### Data Link feature boundary
+
+| Feature | Current behavior |
+|---|---|
+| Link framing | 16-bit halfwords: 12-bit sequence in a zero-extended field, TLP high/low halfwords, then complemented 32-bit LCRC |
+| LCRC | Polynomial `0x04C11DB7`, initialized to `0xFFFF_FFFF`; checked over sequence and TLP |
+| Sequence | 12-bit modulo-4096 counters; expected packets advance once |
+| ACK | Cumulative; frees all retry slots through the acknowledged sequence |
+| NAK/replay | Replays complete stored frames from `AckNak_Seq_Num + 1`; no replay timer |
+| Retry storage | Four entries by default; complete frames retained until ACK; new TL packets backpressured when full |
+| Duplicate/future RX | Duplicates are ACKed without another TL delivery; future packets are discarded and NAKed |
+| Flow control | Selected CplH/CplD InitFC1, InitFC2 and cumulative UpdateFC sideband messages |
+| DLLP transport | Abstract validated sideband only; no DLLP CRC-16 or physical DLLP framing |
+
 ## 6. Project files
 
 ```text
@@ -95,15 +128,21 @@ pcie-endpoint-lab/
 │   ├── implementation.md
 │   └── bug_log.md
 ├── rtl/
-│   └── pcie_ep_top.sv
+│   ├── pcie_ep_top.sv
+│   ├── pcie_data_link.sv
+│   └── pcie_ep_dll_top.sv
 ├── tb/
 │   ├── tb_pcie_ep.sv
-│   └── pcie_ep_coverage.sv
+│   ├── tb_pcie_data_link.sv
+│   ├── tb_pcie_ep_dll.sv
+│   ├── pcie_ep_coverage.sv
+│   └── pcie_data_link_coverage.sv
 └── formal/
-    └── pcie_ep_sva.sv
+    ├── pcie_ep_sva.sv
+    └── pcie_data_link_sva.sv
 ```
 
-## 7. Run the baseline
+## 7. Run the regressions
 
 Requirements: Icarus Verilog 11/12 or another SystemVerilog simulator and `make`.
 
@@ -135,20 +174,26 @@ TEST 17: Type 0 BDF routing mismatch
 TEST 18: Memory Space Enable protects posted-write data
 TEST 19: malformed Configuration Read requests
 PASS: all directed tests passed
+...
+PASS: all Data Link directed tests passed
+...
+PASS: all integrated Data Link endpoint tests passed
 ```
+
+Run subsets with `make test-tl`, `make test-data-link`, or `make test-integrated`. The Data Link regression uses two connected Data Link instances with ACK suppression, frame loss, LCRC corruption and raw duplicate/future-sequence injection. The integrated regression enumerates the endpoint and checks configuration/memory traffic through the Data Link.
 
 Additional reproducible checks:
 
 ```sh
 make lint   # Verilator, warning-clean RTL
-make synth  # Yosys generic Xilinx 7-series synthesis; writes sim/yosys-xilinx.log
+make synth  # TL + integrated DLL synthesis; writes both sim/yosys-*.log reports
 ```
 
 The included GitHub Actions workflow runs the same test, lint and synthesis targets on every push and pull request.
 
 See `docs/implementation.md` for tool versions, measured synthesis results and limitations. No Fmax is claimed because no constrained place-and-route timing analysis has been run.
 
-`formal/pcie_ep_sva.sv` and `tb/pcie_ep_coverage.sv` require a simulator with SVA/covergroup support; Icarus is used only for the directed baseline. The supplied assertions and coverage classes are starters and are not evidence of coverage closure.
+`formal/*_sva.sv` and `tb/*_coverage.sv` require a simulator with SVA/covergroup support; Icarus is used only for the directed regressions. The supplied assertions and coverage classes are starters and are not evidence of coverage closure.
 
 ## 8. Suggested six-stage learning plan
 
@@ -210,12 +255,12 @@ Choose one RTL extension and one DV extension:
 
 ## 9. Data Link and Physical Layer follow-on labs
 
-Do not hide these large topics inside the endpoint baseline. Build them separately:
+Phase 2 implements the selected Data Link replay and completion-credit initialization labs. Remaining follow-on work:
 
-1. **Data Link replay lab:** sequence numbers, LCRC checking through a reference model, ACK/NAK, retry buffer, replay, and flow-control DLLPs.
-2. **Flow-control initialization lab:** InitFC1/InitFC2/UpdateFC exchange and credit-state verification.
-3. **LTSSM lab:** an abstract LTSSM with Detect, Polling, Configuration, L0, Recovery, Disabled, and Reset transitions; verify state sequencing rather than electrical signaling.
-4. **Integration lab:** connect TL, DLL, and an abstract PHY interface; run end-to-end packet replay and link-recovery scenarios.
+1. **Data Link hardening:** replay timer, DLLP CRC-16/wire encoding, Posted/Non-Posted flow-control classes, additional sequence-wrap and malformed-framing tests.
+2. **Storage/timing optimization:** replace asynchronously indexed register arrays where appropriate and evaluate synchronous RAM inference, Fmax and device utilization.
+3. **PCS/LTSSM lab:** Gen1 x1 8b/10b PCS, TS1/TS2 ordered sets and an abstract LTSSM; verify state sequencing rather than electrical signaling.
+4. **Behavioral PMA integration:** connect TL, DLL, PCS and a behavioral serial PMA/channel; run end-to-end configuration, memory, completion and replay scenarios.
 
 ## 10. Portfolio acceptance criteria
 

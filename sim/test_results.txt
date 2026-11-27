@@ -1,3 +1,4 @@
+vvp -M /tmp/pcie-tools/usr/lib/x86_64-linux-gnu/ivl sim/tb_pcie_ep.vvp
 TEST 1: MWr followed by MRd/CplD
 TEST 2: TX backpressure
 TEST 3: completion credit gate and UpdateFC
@@ -18,3 +19,22 @@ TEST 17: Type 0 BDF routing mismatch
 TEST 18: Memory Space Enable protects posted-write data
 TEST 19: malformed Configuration Read requests
 PASS: all directed tests passed
+mkdir -p sim
+iverilog -B /tmp/pcie-tools/usr/lib/x86_64-linux-gnu/ivl -g2012 -s tb_pcie_data_link -o sim/tb_pcie_data_link.vvp rtl/pcie_data_link.sv tb/tb_pcie_data_link.sv
+vvp -M /tmp/pcie-tools/usr/lib/x86_64-linux-gnu/ivl sim/tb_pcie_data_link.vvp
+TEST 1: InitFC and UpdateFC propagation
+TEST 2: normal TLP transfer and ACK
+TEST 3: receive backpressure stability
+TEST 4: cumulative ACK across three packets
+TEST 5: LCRC corruption, NAK and replay
+TEST 6: multi-packet replay and future-sequence rejection
+TEST 7: retry-buffer full backpressure
+TEST 8: duplicate suppression and repeated ACK
+TEST 9: raw future-sequence discard and recovery
+PASS: all Data Link directed tests passed
+vvp -M /tmp/pcie-tools/usr/lib/x86_64-linux-gnu/ivl sim/tb_pcie_ep_dll.vvp
+TEST 1: integrated InitFC and configuration enumeration
+TEST 2: Configuration Read returns checked CplD
+TEST 3: posted Memory Write through Data Link
+TEST 4: corrupted Memory Read, NAK and exact-once retry
+PASS: all integrated Data Link endpoint tests passed

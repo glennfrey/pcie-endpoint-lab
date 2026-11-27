@@ -49,3 +49,33 @@
 **Fix:** Move the fixed BAR mask and parameterized Completer ID to independent continuous assignments.
 
 **Evidence:** Verilator 5.006 `--lint-only -Wall` completes without warnings, and all 19 directed tests still pass.
+
+## B06 — Multi-DWORD retry capture reused one storage index
+
+**Symptom:** The first Data Link draft compiled, but its capture index remained at one after the second DWORD, so later payload would overwrite the same retry locations.
+
+**Root cause:** The continuation branch updated CRC and storage but did not increment `cap_dw_index` on non-EOP beats.
+
+**Fix:** Increment the capture DWORD index for every accepted non-EOP continuation; retain the single-DWORD special case and calculate the final frame length from the last index.
+
+**Evidence:** Standalone normal, cumulative-ACK and multi-packet replay tests compare every forwarded DWORD; integrated four-DWORD MWr/MRd readback also passes.
+
+## B07 — RX frame-count cleanup temporarily rejected every valid frame
+
+**Symptom:** A width-cleanup edit treated `rx_count` as the final halfword index and caused repeated NAK/replay of a valid three-DWORD frame even though its LCRC check passed.
+
+**Root cause:** The receiver increments `rx_count` on the EOP transfer, so the check state sees the total frame halfword count. The cleanup had used the wrong parity and minimum-length interpretation.
+
+**Fix:** Document total-count semantics, require an odd total of at least five halfwords, and derive forwarded DWORD length as `floor(rx_count/2)-1`. Preserve a legal EOP in the final storage slot.
+
+**Evidence:** The standalone nine-test regression passes, including normal frames, replay recovery and raw sequence cases; Verilator width/index lint is clean.
+
+## B08 — NAK and a pending next packet could deadlock
+
+**Symptom:** After a future-sequence error, the receiver held NAK and stopped link reception while the sender had activated its next frame at position zero. The sender waited for link ready and the NAK waited for TX to become idle.
+
+**Root cause:** ACK/NAK were initially accepted only with `tx_active=0`, but activating a packet and transferring its first beat are separate states.
+
+**Fix:** Accept ACK/NAK before a pending packet's first beat as well as between packets. On NAK, cancel the zero-beat start, clear TX position, and reload replay from the first unacknowledged entry. Gate normal TX startup during that NAK update.
+
+**Evidence:** The directed two-lost-TLP/future-TLP test now replays all three outstanding frames, delivers each exactly once and drains retry occupancy. Verilator remains warning-free.

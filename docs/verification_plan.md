@@ -63,8 +63,21 @@ For UVM, place RX and TX interfaces in separate agents. Use a passive completion
 | D30 | Config routing | Use a different BDF or extended register | Error 4; no completion or state change |
 | D31 | Config malformed | Bad Length, packet size or byte enables | Correct local error; no completion |
 | D32 | Config reset | Reset after enumeration | BAR0/Command clear; reprogramming restores memory access |
+| D33 | Data Link InitFC | Exchange InitFC1/InitFC2, then UpdateFC | Both ends activate; exact cumulative CplH/CplD values propagate |
+| D34 | Sequence/LCRC/ACK | Send a normal TLP between Data Link instances | Correct payload, next sequence and retry purge; no LCRC error |
+| D35 | DLL receive stall | Stall TL RX at first DWORD | Valid/SOP/data remain stable until acceptance |
+| D36 | Cumulative ACK | Suppress two ACKs, then ACK a third TLP | One cumulative ACK releases all three retry entries |
+| D37 | LCRC replay | Flip an LCRC bit | NAK, one replay, exact-once delivery and ACK purge |
+| D38 | Multi-packet replay | Drop two TLPs and expose gap with a third | Future TLP rejected; all three replay and forward exactly once |
+| D39 | Retry full | Suppress ACKs for four TLPs and attempt a fifth | Fifth is backpressured; occupancy and next sequence remain bounded |
+| D40 | Duplicate | Inject the same raw sequence/LCRC frame twice | Two ACKs, one TL delivery, no extra RX sequence advance |
+| D41 | Future sequence | Inject sequence 1 while expecting 0 | NAK last-good sequence, no delivery, then sequence 0 succeeds |
+| D42 | Integrated enumeration | Send CfgWr0 BAR0/Command through Data Link | Internal configuration changes without forced pins |
+| D43 | Integrated CfgRd0 | Read Device/Vendor ID through Data Link | CplD headers/payload and outbound sequence/LCRC pass |
+| D44 | Integrated memory | Write/read four DWORDs through Data Link | Posted data commits and CplD returns exact payload |
+| D45 | Integrated corruption | Corrupt MRd, retransmit it, stall CplD link | NAK/no premature CplD, exact-once retry, stable outbound stall |
 
-The current regression contains 19 directed tests. The original 13 cover the MWr/MRd/CplD path, TX backpressure, cumulative credit updates, selected errors, overflow recovery, a 16-DW sequential write/read, BAR end crossing, unaligned addressing, single-DW Last BE validation, missing-SOP recovery and reset during TX. Six added configuration tests cover D26–D31 and configuration reprogramming after reset. The original tests also enumerate through CfgWr0 rather than forcing configuration pins. Remaining scenarios are assignments rather than claimed passing coverage.
+The current regression contains 32 directed test groups: 19 Transaction Layer, 9 standalone Data Link and 4 integrated tests. The original Transaction Layer scenarios enumerate through CfgWr0 rather than forcing configuration pins. The Data Link scenarios use two connected instances with explicit ACK suppression, frame dropping, LCRC corruption and raw-frame injection. The integrated monitor independently checks outbound LCRC and sequence continuity. Remaining scenarios are assignments rather than claimed passing coverage.
 
 ## 4. Constrained-random stimulus
 
@@ -114,8 +127,11 @@ Minimum assertion set:
 - No TX launch without sufficient reserved credits.
 - A posted write never generates a completion.
 - State returns to RX after TX EOP or a drained error packet.
+- Data Link TL/link/DLLP outputs remain stable during backpressure.
+- Retry occupancy never exceeds `RETRY_DEPTH`, and `link_active` implies `dl_up`.
+- Cover ACK, NAK, replay, LCRC error, duplicate, future sequence and retry-full events.
 
-The supplied SVA file is a starter, not complete sign-off coverage.
+The supplied Transaction Layer and Data Link SVA files are starters, not complete sign-off coverage.
 
 ## 7. Functional coverage
 
@@ -131,6 +147,8 @@ Cover:
 - RX and TX stalls at different packet positions.
 - CplH-only and CplD-only starvation, plus simultaneous UpdateFC/consumption.
 - Crosses of request type × length × BAR result and error × previous/next state.
+- Data Link DLLP type, sequence value, retry occupancy, replay/error events and link/TL stalls.
+- Cross retry occupancy with replay to distinguish initial transmission from recovery.
 
 Do not mark a legitimate scenario as illegal merely to make coverage easier. Review the supplied coverage example and adapt it to your actual stimulus and supported features.
 
