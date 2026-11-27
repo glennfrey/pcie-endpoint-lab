@@ -1,10 +1,10 @@
-# Endpoint, Educational Data Link and PCS Specification
+# Endpoint, Educational Data Link, PCS and Behavioral PMA Specification
 
 ## 1. Scope
 
 The Transaction Layer is a single-function, single-VC educational endpoint target operating on 32-bit TLP stream interfaces. It supports selected Type 0 Configuration Read/Write requests, aligned 32-bit-address 3DW Memory Read/Write requests, and successful Completion with Data (CplD) responses.
 
-`pcie_ep_dll_top` adds the educational Data Link described in Section 12 and exposes 16-bit link streams plus a validated DLLP sideband. `pcie_ep_pcs_top` adds the Gen1 x1 PCS described in Section 13 and exposes one 10-bit code group per clock in each direction. `pcie_ep_top` remains the standalone 32-bit Transaction Layer top.
+`pcie_ep_dll_top` adds the educational Data Link described in Section 12 and exposes 16-bit link streams plus a validated DLLP sideband. `pcie_ep_pcs_top` adds the Gen1 x1 PCS described in Section 13 and exposes one 10-bit code group per clock in each direction. `pcie_ep_pma_top` adds the behavioral serializer/deserializer in Section 14 and exposes one serial bit per `bit_clk` in each direction. `pcie_ep_top` remains the standalone 32-bit Transaction Layer top.
 
 The design is not a complete PCIe controller and makes no claim of PCI-SIG compliance.
 
@@ -195,7 +195,7 @@ The sideband is assumed to contain already validated DLLPs. The design does not 
 
 ### COM alignment and ordered sets
 
-- The input abstraction is already symbol-synchronous. `rx_aligned` is therefore symbol lock acquired from a valid COM (K28.5), not evidence of serial CDR or bit-slip implementation.
+- At the Phase 3 code-group interface, the input abstraction is already symbol-synchronous. `rx_aligned` is therefore symbol lock acquired from a valid COM (K28.5), not evidence of serial CDR. Phase 4 separately establishes serial bit alignment before presenting code groups to this interface.
 - Before alignment, packet/training parsing is disabled while valid codes continue to train decoder RD. A code or disparity error clears alignment. Another valid COM is required to reacquire it.
 - TS1 and TS2 contain 16 symbols: COM, link number, lane number, N_FTS, rate identifier, training control, and ten copies of D10.2 or D5.2 respectively. This implementation transmits link 0, lane 0, N_FTS 3, Gen1 rate identifier `01h`, and zero training control.
 - The receiver restarts a training candidate at every COM, checks the rate bit and repeated identifiers, and only then produces a TS1/TS2 event.
@@ -224,4 +224,38 @@ The sideband is assumed to contain already validated DLLPs. The design does not 
 
 ### PCS non-goals
 
-The PCS does not implement serial PMA, CDR, arbitrary serial-bit alignment, elasticity/SKP handling, scrambling used by later PCIe generations, 128b/130b coding, electrical idle, receiver detection, multi-lane deskew, physical DLLP framing, EDB/EDS framing, or interoperability/compliance claims. The validated ACK/NAK/InitFC/UpdateFC sideband remains separate from the 10-bit interface. Phase 4 is intended to add a behavioral PMA/channel and explicit serial alignment before any serial end-to-end claim.
+The PCS itself remains a code-group-level design. It does not implement elasticity/SKP handling, scrambling used by later PCIe generations, 128b/130b coding, electrical idle, receiver detection, multi-lane deskew, physical DLLP framing, EDB/EDS framing, or interoperability/compliance claims. The validated ACK/NAK/InitFC/UpdateFC sideband remains separate from the serial interface. Serial alignment is confined to the Phase 4 behavioral PMA below.
+
+## 14. Behavioral serial PMA and channel
+
+### Clock and serialization contract
+
+- `pcie_pma_behavioral` accepts one `tx_code_valid/tx_code` request on each `tx_clk` rising edge. In the integrated endpoint, `tx_clk` is the PCS symbol clock `clk`.
+- A toggle transfers each request into the bit-clock process. No shift register is driven directly by both clocks.
+- The serializer loads on a `bit_clk` falling edge and emits `tx_code[0]` first, followed by bits 1 through 9. `tx_serial` is zero when no code group is active.
+- The verification clock plan uses a 100 ns symbol period and 10 ns bit period: exactly ten bit periods per code group. This model does not arbitrate arbitrary clock ratios or resolve metastability and is not a general-purpose CDC block.
+
+### Sliding COM acquisition
+
+- The receiver samples `rx_serial` on `bit_clk` rising edges. While unlocked, it evaluates a new ten-bit candidate at every bit position, not only at preselected symbol boundaries.
+- Both legal COM encodings, `10'h17c` and `10'h283`, acquire lock. The initial registered-channel offset is therefore arbitrary within the serial bit stream.
+- A detected COM is presented as `rx_code/rx_code_valid`; subsequent complete code groups are presented at ten-bit intervals. Each code remains available for the full symbol period used by the PCS.
+- `rx_bit_offset` reports the modulo-ten search phase while unlocked and returns to zero at lock. `rx_lock_count` accumulates successful initial and subsequent acquisitions.
+- `realign` clears lock, code-valid and bit-count state. Repeated TS1 COM symbols provide the expected reacquisition stimulus.
+
+### Channel and fault injection
+
+- `pcie_serial_channel_behavioral` models one direction with one bit of registered latency. Two instances form the full-duplex link in the serial integrated testbench.
+- `inject_bit_error` XORs the current transmitted sample. `inject_bit_slip` holds the previous channel output for one bit period, repeating a sample and inserting one bit into the subsequent stream.
+- Separate 32-bit counters record accepted error and slip injection cycles. Directed pulses last one bit-clock interval and therefore increment each selected counter once.
+
+### Error feedback and recovery
+
+- `pcie_ep_pma_top` requests PMA realignment for an explicit `pma_realign`, `pcs_retrain`, or a symbol-clock-observed change in `code_error_count` or `disparity_error_count`.
+- A PCS code/disparity error also drops PCS alignment and moves L0 to the abstract Recovery state. `dl_up` consequently resets Data Link sequence, retry and flow-control state; Transaction Layer BAR0 and Command state remain programmed.
+- The bit-error serial test proves this automatic PCS-error-to-PMA-realignment path and completes fresh InitFC/UpdateFC and read traffic afterward.
+- A bit slip is not guaranteed to create an 8b/10b code or disparity error. In particular, the directed idle-stream slip leaves the existing PCS error/framing counters unchanged. The slip recovery test therefore applies explicit realign/retrain after verifying injection, then proves relock, retraining and post-recovery CplD traffic. Universal autonomous slip detection is not claimed.
+
+### PMA/channel non-goals
+
+These are behavioral simulation models, not an analog CDR, equalizer, jitter model, hardware transceiver, or electrical interface. They do not establish serial electrical behavior, clock tolerance, analog timing, interoperability, constrained timing closure, or PCI-SIG compliance. Physical DLLPs remain on the validated sideband. Generic synthesis of the model is only a structural/logic-mapping check and must not be interpreted as a realizable SerDes implementation.

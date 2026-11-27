@@ -86,8 +86,15 @@ For UVM, place RX and TX interfaces in separate agents. Use a passive completion
 | D53 | PCS integrated CfgRd0 | Read Device/Vendor ID through PCS | CplD fields, payload, sequence and LCRC pass |
 | D54 | PCS integrated memory | Write/read four DWORDs through PCS | Posted commit and exact CplD readback |
 | D55 | PCS integrated corruption | Corrupt MRd LCRC, retransmit and stall CplD | NAK/replay, exact-once completion, stable PCS RX head |
+| D56 | PMA COM/bit order | Transmit the first post-reset COM through the registered channel | External serial bits reconstruct `10'h17c` from code[0] to code[9]; sliding search acquires lock |
+| D57 | Serial symbol loopback | Serialize all 256 data symbols and selected controls | Received code groups equal the accepted source queue without duplicates or omissions |
+| D58 | Channel faults/realignment | Insert one bit and flip one bit, then request realignment | Both counters advance once; repeated COM produces a new lock acquisition |
+| D59 | Post-realignment data | Drain on known data, then send directed symbols and COMs | Exact post-recovery serial data with no pipeline residue in the scoreboard |
+| D60 | Serial endpoint traffic | Train through two channels; enumerate, read/write and corrupt/replay MRd | Configuration, CplD fields/payload, NAK/replay, LCRC and sequences match earlier integrated tests |
+| D61 | Serial bit-error recovery | Flip one host-to-endpoint serial bit | PCS error count advances, PMA relocks, both ends retrain, InitFC restarts and tagged read completes |
+| D62 | Serial bit-slip recovery | Insert one idle-stream bit, then explicitly realign/retrain | Slip count and PMA relock advance; no universal autonomous-slip claim; fresh sequence-zero CplD passes |
 
-The current regression contains 42 directed test groups: 19 Transaction Layer, 9 standalone Data Link, 4 Data Link-integrated, 6 standalone PCS and 4 PCS-integrated tests. The separate codec test checks known encodings and exhaustively loops back all 256 data symbols and 12 control symbols in both initial running-disparity states, including directed error cases: 797 checked loopback symbols. The original Transaction Layer scenarios enumerate through CfgWr0 rather than forcing configuration pins. Both integrated monitors independently check outbound LCRC and sequence continuity. Remaining scenarios are assignments rather than claimed passing coverage.
+The current regression contains 53 directed test groups: 19 Transaction Layer, 9 standalone Data Link, 4 Data Link-integrated, 6 standalone PCS, 4 PCS-integrated, 5 standalone PMA/channel and 6 serial-integrated tests. The separate codec test checks known encodings and exhaustively loops back all 256 data symbols and 12 control symbols in both initial running-disparity states, including directed error cases: 797 checked loopback symbols. The original Transaction Layer scenarios enumerate through CfgWr0 rather than forcing configuration pins. Integrated monitors independently check outbound LCRC and sequence continuity. Remaining scenarios are assignments rather than claimed passing coverage.
 
 ## 4. Constrained-random stimulus
 
@@ -142,8 +149,10 @@ Minimum assertion set:
 - Cover ACK, NAK, replay, LCRC error, duplicate, future sequence and retry-full events.
 - PCS Data Link-facing outputs remain stable during backpressure; link-up implies L0 and COM alignment.
 - Cover Detect/Polling/Configuration/L0/Recovery, framed starts/ends, PCS stalls, code errors and disparity errors.
+- PMA code-valid implies serial lock; locked offset is zero; realign clears lock/valid and lock acquisitions increment the lock count exactly once.
+- Cover initial/repeated lock, displaced COM search, explicit/error-driven realignment, bit errors, bit slips and post-recovery transfers.
 
-The supplied Transaction Layer, Data Link and PCS SVA files are starters, not complete sign-off coverage.
+The supplied Transaction Layer, Data Link, PCS and PMA SVA files are starters, not complete sign-off coverage.
 
 ## 7. Functional coverage
 
@@ -164,6 +173,7 @@ Cover:
 - Every codec data/control symbol in both initial RD states, invalid K, invalid code and disparity violation.
 - LTSSM state, COM alignment, STP/END and SOP/EOP positions, PCS backpressure and each PCS error counter.
 - Cross LTSSM state with alignment and packet traffic to expose stale lock or framing state.
+- PMA lock/valid states, zero/displaced search offsets, first/repeated acquisition, explicit versus PCS-error realignment, channel faults and post-recovery traffic.
 
 Do not mark a legitimate scenario as illegal merely to make coverage easier. Review the supplied coverage example and adapt it to your actual stimulus and supported features.
 

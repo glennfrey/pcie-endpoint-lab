@@ -1,4 +1,4 @@
-# Implementation Notes — Phases 0, 1, 2 and 3
+# Implementation Notes — Phases 0, 1, 2, 3 and 4
 
 ## 1. Phase 0 design changes
 
@@ -84,7 +84,21 @@ In L0, STP (K27.7) precedes the existing Phase 2 sequence/TLP/LCRC halfwords and
 
 The receiver assembles bytes and holds the newest halfword locally until it knows whether END follows. This produces correct SOP/EOP metadata through an 80-entry ready/valid FIFO. The FIFO holds one maximum 67-halfword Phase 2 frame even under a whole-frame Data Link stall. Overflow, malformed control boundaries, and serializer underflow are separately counted. DLLPs still use the validated sideband; they are not inserted into the 10-bit stream.
 
-## 5. Verification
+## 5. Phase 4 behavioral serial architecture
+
+### Serializer and receiver
+
+`pcie_pma_behavioral` captures a code-group request on the symbol-clock rising edge and toggles a request flag. The bit-clock falling-edge process loads the holding register once per toggle and emits bit zero first. The testbench supplies ten bit-clock periods per 100 ns symbol period. This explicit two-process structure avoids driving a serializer register from two clocks, but it is a constrained simulation model rather than a production CDC or transceiver.
+
+The receiver samples on bit-clock rising edges and searches every bit position for either legal K28.5 code while unlocked. A match establishes the ten-bit boundary, presents the COM to the PCS, and starts subsequent complete code-group transfers. `rx_lock_count` records acquisitions and `rx_bit_offset` exposes the modulo-ten search phase. Realignment clears receiver lock without resetting the cumulative lock count.
+
+### Channel and integration
+
+Each `pcie_serial_channel_behavioral` instance adds one registered bit of latency. Error injection flips the current sample; slip injection repeats the preceding output sample for one cycle, inserting one bit. Two independent instances connect endpoint and host in both directions.
+
+`pcie_ep_pma_top` wraps the unmodified Phase 3 endpoint and adds the PMA. Explicit realign, PCS retrain, and changes in the PCS code/disparity counters feed PMA realignment. The endpoint therefore exercises automatic error-driven recovery for a detected serial bit error. A slip in repeated idle data may create no code/disparity/framing error; the separate slip test explicitly requests realign/retrain rather than adding an unsupported detector or claiming that all slips are self-detecting. After either recovery, the test repeats InitFC and exact memory CplD checks. DLLPs remain on the validated sideband.
+
+## 6. Verification
 
 Icarus Verilog 11.0 runs 19 original self-checking Transaction Layer tests:
 
@@ -128,6 +142,8 @@ The Phase 3 codec test checks directed known codes and exhaustively loops back a
 
 Six standalone PCS tests cover COM/TS1/TS2 training, STP/END and byte order, receive-backpressure stability, consecutive frames, invalid-code recovery with bidirectional retraining, and explicit retrain followed by traffic. Four PCS-integrated tests repeat enumeration, CfgRd0, posted memory write/readback, and corrupted-MRd replay over trained 8b/10b links. These repeat the Phase 2 integrated checks without replacing the original regression.
 
+Five PMA/channel checks independently capture the first COM at the external serial pin to prove code[0]-first order, acquire across the registered channel offset, loop back all 256 data symbols and selected controls, count bit-error/slip injection, explicitly realign, and prove post-recovery serial data. Six serial-integrated tests train endpoint and host through two channels, repeat InitFC/enumeration/CfgRd0/memory/LCRC-replay scenarios, automatically recover from a PCS-detected serial bit error, and explicitly recover after an idle-stream bit slip. Both post-fault reads return exact four-DWORD payloads with restarted Data Link sequence zero and new tags.
+
 Run:
 
 ```sh
@@ -140,12 +156,12 @@ make synth
 
 All measurements used Yosys 0.23 with `synth_xilinx -family xc7`, followed by `check` and `stat`. This is generic Xilinx 7-series mapping, not place-and-route results for a selected device. Counts can vary with tool version and build options.
 
-| Measurement | Initial baseline | Phase 0 | Phase 1 | Phase 2 integrated | Phase 3 integrated |
-|---|---:|---:|---:|---:|---:|
-| Estimated logic cells | 68,722 | 1,403 | 1,469 | 39,995 | 40,805 |
-| Total mapped cells | 106,006 | 5,640 | 5,920 | 71,229 | 70,709 |
-| Flip-flops | 3,244 | 3,280 | 3,335 | 9,136 | 10,915 |
-| Yosys `check` problems | 0 | 0 | 0 | 0 | 0 |
+| Measurement | Initial baseline | Phase 0 | Phase 1 | Phase 2 integrated | Phase 3 integrated | Phase 4 integrated |
+|---|---:|---:|---:|---:|---:|---:|
+| Estimated logic cells | 68,722 | 1,403 | 1,469 | 39,995 | 40,805 | 40,440 |
+| Total mapped cells | 106,006 | 5,640 | 5,920 | 71,229 | 70,709 | 78,613 |
+| Flip-flops | 3,244 | 3,280 | 3,335 | 9,136 | 10,915 | 11,067 |
+| Yosys `check` problems | 0 | 0 | 0 | 0 | 0 | 0 |
 
 The Phase 0 sequential write architecture reduces estimated logic cells by approximately 98% relative to the initial baseline. Phase 1 adds 66 estimated logic cells for the selected configuration functionality.
 
@@ -153,12 +169,14 @@ Flip-flop count remains high because Yosys replaces the packet buffer and target
 
 For Phase 3, the standalone PCS hierarchy accounts for 859 estimated logic cells plus 139 for the decoder and 49 for the encoder; the remainder is the Phase 2 hierarchy and top-level mapping. The PCS FIFO adds three more expected memory-to-register warnings, for eight unique warnings in the complete build. These hierarchy contributions should not be manually added to the integrated total because synthesis optimizes across the hierarchy.
 
+Phase 4 maps the behavioral PMA and its additional status/control paths. The PMA hierarchy itself reports 31 estimated logic cells, but the complete estimate is 40,440 rather than a simple Phase 3 plus PMA sum because cross-hierarchy optimization also changes the surrounding result. Total mapped cells and flip-flops increase to 78,613 and 11,067 respectively. The same eight expected memory-replacement warnings remain, and `check` reports zero problems. None of these numbers describes an analog SerDes or a timed FPGA implementation.
+
 ## 7. Tool status and limitations
 
-- **Icarus Verilog 11.0:** all 42 directed groups pass: 19 Transaction Layer, 9 standalone Data Link, 4 Data Link-integrated, 6 standalone PCS and 4 PCS-integrated. The codec also passes 797-symbol exhaustive loopback and directed error checks.
-- **Verilator 5.006:** `pcie_ep_top`, `pcie_ep_dll_top` and `pcie_ep_pcs_top` pass `--lint-only -Wall` without warnings.
-- **Yosys 0.23:** generic Xilinx 7-series synthesis completes for all three tops; `check` reports zero problems.
+- **Icarus Verilog 11.0:** all 53 directed groups pass: 19 Transaction Layer, 9 standalone Data Link, 4 Data Link-integrated, 6 standalone PCS, 4 PCS-integrated, 5 standalone PMA/channel and 6 serial-integrated. The codec also passes 797-symbol exhaustive loopback and directed error checks; the PMA loopback separately covers all 256 data symbols serially.
+- **Verilator 5.006:** all four integrated RTL tops and the standalone serial channel pass `--lint-only -Wall` without warnings.
+- **Yosys 0.23:** generic Xilinx 7-series synthesis completes for all four integrated tops; `check` reports zero problems.
 - **Functional coverage:** supplied coverage classes are starters; no coverage-closure claim is made.
 - **Assertions:** supplied SVA is a starter and has not been used for formal sign-off.
 - **Timing:** no Fmax is claimed. A target device, clock constraints and place-and-route timing analysis are required.
-- **Protocol:** this remains an educational Transaction/Data Link/Gen1 x1 PCS subset, not a complete or PCI-SIG-compliant endpoint. Physical DLLPs, serial PMA/channel and specification-complete LTSSM behavior remain unimplemented.
+- **Protocol:** this remains an educational Transaction/Data Link/Gen1 x1 PCS plus behavioral serial PMA subset, not a complete or PCI-SIG-compliant endpoint. Physical DLLPs, analog CDR/electrical behavior and specification-complete LTSSM behavior remain unimplemented.

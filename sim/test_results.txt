@@ -56,6 +56,21 @@ TEST 2: Configuration Read returns checked CplD
 TEST 3: posted Memory Write through Data Link
 TEST 4: corrupted Memory Read, NAK and exact-once retry
 PASS: all integrated PCS endpoint tests passed
-LINT PASS: pcie_ep_top, pcie_ep_dll_top and pcie_ep_pcs_top
-SYNTH PASS: all three tops; zero structural problems
+PASS: first COM serial transmission is code[0] through code[9]
+PASS: serial COM acquisition with registered channel offset
+PASS: LSB-first serial loopback for 256 data symbols and controls
+PASS: bit-error/slip injection and COM-based realignment
+PASS: post-recovery serial data integrity
+PASS: all behavioral PMA/channel directed tests passed
+PASS: endpoint and host serial PMA/PCS training
+TEST 1: serial-integrated InitFC and configuration enumeration
+TEST 2: Configuration Read returns checked CplD
+TEST 3: posted Memory Write through Data Link
+TEST 4: corrupted Memory Read, NAK and exact-once retry
+TEST 5: serial bit error, COM realignment and traffic recovery
+TEST 6: one-bit channel slip, explicit realignment and recovery
+PASS: all integrated serial endpoint tests passed
+LINT PASS: pcie_ep_top, pcie_ep_dll_top, pcie_ep_pcs_top, pcie_ep_pma_top and pcie_serial_channel_behavioral
+SYNTH PASS: all four integrated tops; zero structural problems
 Phase 3 local integrated synthesis: 40,805 estimated logic cells
+Phase 4 local integrated synthesis: 40,440 estimated logic cells; 78,613 mapped cells; 11,067 flip-flops

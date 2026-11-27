@@ -89,3 +89,13 @@
 **Fix:** Derive SOP from STP, retain it with the first delayed halfword, store SOP alongside data/EOP in the PCS FIFO, and connect it to the Data Link. The PCS-integrated monitor now checks outbound SOP as well.
 
 **Evidence:** Enumeration, CfgRd0, four-DWORD MWr/MRd readback, corrupted-MRd NAK/replay and outbound backpressure all pass through two trained PCS instances. The original 32 Phase 0–2 groups and standalone PCS regression also pass.
+
+## B10 — Idle-stream bit slip did not justify automatic recovery
+
+**Symptom:** The first serial integrated slip test expected link-down and PMA relock, but both ends remained in L0 and the next sequence-zero request was rejected as a duplicate. The channel slip counter proved that injection occurred.
+
+**Root cause:** This was an incorrect testbench recovery assumption, not evidence of a failed error-feedback wire. Instrumentation showed no new code, disparity or framing error after the idle-stream insertion. The PMA remains locked until an explicit request or PCS code/disparity error, and an inserted bit is not guaranteed to make every 8b/10b stream invalid. Consequently, the existing error-driven feedback had no event to detect.
+
+**Fix:** Keep automatic PCS-error-driven realignment for the serial bit-error test. After verifying idle-stream slip injection, use the explicit PMA realign and PCS retrain controls, then check relock/retraining and post-recovery traffic. Document that universal autonomous slip detection is not claimed. Also rename the inherited fatal message from “PCS endpoint” to “serial endpoint.”
+
+**Evidence:** The serial bit-error test increments a PCS error counter, automatically relocks/retrains and returns the tag-34 CplD. The explicit slip-recovery test increments the slip and PMA lock counters, restarts Data Link sequence zero and returns the exact tag-35 four-DWORD CplD. All Phase 0–4 directed regressions and lint pass.
