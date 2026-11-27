@@ -5,6 +5,7 @@ class pcie_ep_coverage;
     logic [4:0] typ;
     logic [9:0] length;
     logic [3:0] first_be;
+    logic [5:0] cfg_reg;
     logic       bar_hit;
     logic       memory_enable;
     logic       rx_stall_seen;
@@ -19,7 +20,16 @@ class pcie_ep_coverage;
         }
         cp_type:  coverpoint typ {
             bins memory = {5'b00000};
+            bins config_type0 = {5'b00100};
             bins injected_other = default;
+        }
+        cp_cfg_reg: coverpoint cfg_reg {
+            bins id = {6'h00};
+            bins command_status = {6'h01};
+            bins class_revision = {6'h02};
+            bins header = {6'h03};
+            bins bar0 = {6'h04};
+            bins other[] = {[6'h05:6'h3f]};
         }
         cp_len:   coverpoint length {
             bins one          = {1};

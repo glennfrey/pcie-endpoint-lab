@@ -1,0 +1,21 @@
+name: RTL regression
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  simulate-lint-synthesize:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install open-source RTL tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y iverilog verilator yosys
+      - name: Directed regression
+        run: make test
+      - name: RTL lint
+        run: make lint
+      - name: Generic Xilinx 7-series synthesis
+        run: make synth

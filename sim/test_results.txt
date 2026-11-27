@@ -5,4 +5,16 @@ TEST 4: BAR miss
 TEST 5: malformed write length
 TEST 6: Memory Space Enable
 TEST 7: overflow-at-EOP recovery
+TEST 8: 16-DW sequential write and read
+TEST 9: end-address BAR crossing
+TEST 10: unaligned read address
+TEST 11: invalid single-DW Last BE
+TEST 12: missing-SOP error and recovery
+TEST 13: reset during stalled TX
+TEST 14: Type 0 configuration reads and completion metadata
+TEST 15: BAR0 sizing and base-address programming
+TEST 16: Command byte enables and read-only registers
+TEST 17: Type 0 BDF routing mismatch
+TEST 18: Memory Space Enable protects posted-write data
+TEST 19: malformed Configuration Read requests
 PASS: all directed tests passed

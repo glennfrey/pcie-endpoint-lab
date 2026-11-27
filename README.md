@@ -2,9 +2,9 @@
 
 ## 1. Purpose
 
-Build and verify a small **PCIe transaction-layer endpoint target**. The working baseline accepts aligned 3DW Memory Read and Memory Write TLPs, targets a 256-byte BAR-backed memory, generates successful Completion with Data (CplD) packets, and gates completion transmission using completion header/data credits.
+Build and verify a small **PCIe transaction-layer endpoint target with selected Type 0 configuration support**. The current model accepts CfgRd0/CfgWr0 and aligned 3DW Memory Read/Write TLPs, implements a programmable 256-byte BAR0 and Memory Space Enable, generates successful Completion with Data (CplD) packets, and gates completion transmission using cumulative completion header/data credit limits.
 
-This is an educational transaction-layer model, **not a complete PCIe controller** and not a claim of PCI-SIG compliance. The physical layer, SerDes, 8b/10b or 128b/130b coding, LTSSM, full Data Link Layer, configuration space, ordering rules, and all error-completion rules are deliberately outside the baseline.
+This is an educational transaction-layer model, **not a complete PCIe controller** and not a claim of PCI-SIG compliance. The physical layer, SerDes, 8b/10b or 128b/130b coding, LTSSM, full Data Link Layer, PCIe capability structures, ordering rules, and UR/CRS error-completion behavior remain outside the current model.
 
 ## 2. Relationship to the VLSI for All course
 
@@ -22,8 +22,9 @@ Public course page: https://vlsiforall.in/web/Course/course_details_test?id=3688
 - Design streaming ready/valid interfaces with correct SOP/EOP framing.
 - Partition receive, decode, target-memory, completion, and credit-control logic.
 - Handle backpressure without losing or changing data.
-- Implement BAR matching, request-length checks, and synchronous target memory.
-- Reason about buffering, packet bounds, Fmax, area, and reset behavior.
+- Implement Type 0 configuration registers, BAR sizing/programming and Command control.
+- Implement BAR matching, request-length checks and target-memory behavior.
+- Reason about buffering, packet bounds, Fmax, area and reset behavior.
 
 ### Design verification
 
@@ -47,44 +48,52 @@ Public course page: https://vlsiforall.in/web/Course/course_details_test?id=3688
               └──────┬───────┘                     └──────▲───────┘
                      ▼                                    │
               ┌──────────────┐                     ┌──────────────┐
-              │ Request      │                     │ Credit gate  │
+              │ Memory/Cfg0  │                     │ Credit gate  │
               │ decode/check │                     │ CplH + CplD  │
               └──────┬───────┘                     └──────▲───────┘
-                     ▼                                    │
-              ┌──────────────┐                            │
-              │ BAR0 + 256 B │────────────────────────────┘
-              │ target memory│       read data
-              └──────────────┘
+                     │                                    │
+             ┌───────┴────────┐                           │
+             ▼                ▼                           │
+      ┌─────────────┐  ┌──────────────┐                   │
+      │ Type 0 cfg  │  │ BAR0 + 256 B │───────────────────┘
+      │ Command/BAR0│  │ target memory│     read data
+      └─────────────┘  └──────────────┘
 ```
 
-The baseline uses one packet buffer and processes one request at a time. This is intentional: correctness and verification come before pipelining or performance optimization.
+The model uses one packet buffer and processes one request at a time. After validating a posted memory write, a `COMMIT_WRITE` state commits one DWORD per cycle into target memory. This intentionally trades write latency for a simple single-write-port memory architecture instead of creating a large variable-indexed multi-write mux. Configuration writes update selected Command/BAR bits and produce no completion; configuration reads use the same credit-gated CplD path as memory reads. Correctness and verification come before pipelining or performance optimization.
 
 ## 5. Baseline feature boundary
 
-| Feature | Baseline behavior |
+| Feature | Current behavior |
 |---|---|
+| Type 0 Configuration Read | Single BDF, legacy 256-byte space; returns one-DWORD CplD |
+| Type 0 Configuration Write | Posted; selected Command/BAR0 bits honor First BE; read-only registers ignore writes |
+| Identity/layout registers | Device/Vendor ID, Command/Status, Class/Revision and zeroed Type 0 Header register |
+| Command | Memory Space Enable gates memory traffic; Bus Master Enable is stored but otherwise unused |
 | Memory Read, 3DW header | Supported; successful read returns CplD |
 | Memory Write, 3DW header with data | Supported; posted, no completion |
-| Length | 1–32 DW, aligned addresses only |
-| First/last byte enables | Full DW enables only; partial BE is an extension |
-| BAR0 | Configurable base/mask; start and end address must hit |
-| Target memory | 256 bytes, initialized by writes rather than reset |
-| Completion | Successful CplD with requester ID, tag, byte count, lower address |
-| Flow control | Completion header/data credit gate plus UpdateFC input model |
-| Errors | One-cycle error code for malformed/unsupported requests and configuration/address errors |
+| Memory length | 1–32 DW, aligned addresses only |
+| Memory byte enables | Full DW enables only; Last BE is zero for 1-DW requests and full for multi-DW requests |
+| BAR0 | 32-bit non-prefetchable 256-byte BAR; all-ones sizing read returns `0xFFFF_FF00`; programmable base and first/last-address checks |
+| Target memory | 256 bytes, initialized by writes rather than reset; validated writes commit one DW per cycle |
+| Completion | Successful CplD with requester ID, tag, byte count and lower address; configuration completions use one DW, byte count 4 and lower address 0 |
+| Flow control | Cumulative CplH/CplD limits, 16-byte data-credit units and a completion credit gate; DLLP transport is abstracted |
+| Errors | One-cycle local error code for malformed/unsupported requests and configuration/address errors |
 | Backpressure | RX ready deasserts while processing; TX holds beats stable while stalled |
-| Other TLP types | Detected as unsupported; no response in baseline |
-| UR/CRS completions | Extension; baseline drops rejected requests and reports an error |
+| Other TLP types and BDFs | Detected as unsupported; dropped with a local error pulse |
+| UR/CRS completions | Not implemented; rejected requests are dropped rather than answered with error completions |
 
 ## 6. Project files
 
 ```text
-pcie_endpoint_lab/
+pcie-endpoint-lab/
 ├── Makefile
 ├── README.md
 ├── docs/
 │   ├── specification.md
-│   └── verification_plan.md
+│   ├── verification_plan.md
+│   ├── implementation.md
+│   └── bug_log.md
 ├── rtl/
 │   └── pcie_ep_top.sv
 ├── tb/
@@ -99,7 +108,7 @@ pcie_endpoint_lab/
 Requirements: Icarus Verilog 11/12 or another SystemVerilog simulator and `make`.
 
 ```sh
-cd pcie_endpoint_lab
+cd pcie-endpoint-lab
 make test
 ```
 
@@ -113,17 +122,40 @@ TEST 4: BAR miss
 TEST 5: malformed write length
 TEST 6: Memory Space Enable
 TEST 7: overflow-at-EOP recovery
+TEST 8: 16-DW sequential write and read
+TEST 9: end-address BAR crossing
+TEST 10: unaligned read address
+TEST 11: invalid single-DW Last BE
+TEST 12: missing-SOP error and recovery
+TEST 13: reset during stalled TX
+TEST 14: Type 0 configuration reads and completion metadata
+TEST 15: BAR0 sizing and base-address programming
+TEST 16: Command byte enables and read-only registers
+TEST 17: Type 0 BDF routing mismatch
+TEST 18: Memory Space Enable protects posted-write data
+TEST 19: malformed Configuration Read requests
 PASS: all directed tests passed
 ```
 
-`formal/pcie_ep_sva.sv` and `tb/pcie_ep_coverage.sv` require a simulator with SVA/covergroup support; Icarus is used only for the directed baseline.
+Additional reproducible checks:
+
+```sh
+make lint   # Verilator, warning-clean RTL
+make synth  # Yosys generic Xilinx 7-series synthesis; writes sim/yosys-xilinx.log
+```
+
+The included GitHub Actions workflow runs the same test, lint and synthesis targets on every push and pull request.
+
+See `docs/implementation.md` for tool versions, measured synthesis results and limitations. No Fmax is claimed because no constrained place-and-route timing analysis has been run.
+
+`formal/pcie_ep_sva.sv` and `tb/pcie_ep_coverage.sv` require a simulator with SVA/covergroup support; Icarus is used only for the directed baseline. The supplied assertions and coverage classes are starters and are not evidence of coverage closure.
 
 ## 8. Suggested six-stage learning plan
 
 ### Stage 1 — Specification and packet model
 
-- Draw the 3DW MRd, MWr, and CplD headers field by field.
-- Write a software packet builder/parser and golden target-memory model.
+- Draw the 3DW MRd, MWr, CfgRd0, CfgWr0 and CplD headers field by field.
+- Write a software packet builder/parser plus golden configuration and target-memory models.
 - Create a traceability table from every requirement to at least one test.
 - Explain why MWr is posted and MRd requires a completion.
 
@@ -142,7 +174,7 @@ PASS: all directed tests passed
 
 - Verify the completer ID, requester ID, tag, byte count, and lower address.
 - Exercise zero header credits and insufficient data credits independently.
-- Add saturating credit counters or prove why wraparound is impossible.
+- Verify cumulative UpdateFC limits, modular wrap behavior and independent simultaneous update/consumption.
 - Measure the read-to-completion latency distribution.
 
 **Exit:** no completion launches until both required credit types are available.

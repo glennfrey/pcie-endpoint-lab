@@ -45,7 +45,7 @@ For UVM, place RX and TX interfaces in separate agents. Use a passive completion
 | D12 | BAR miss | Start outside BAR | Error 5; no completion/memory update |
 | D13 | End crosses BAR | Start inside, end outside | Error 5; no partial operation |
 | D14 | MSE disabled | Read/write with Memory Space disabled | Error 6; no side effect |
-| D15 | Unsupported type | Configuration/IO/message-like TLP | Error 4; no completion |
+| D15 | Unsupported type | I/O/message-like TLP or unclaimed config BDF | Error 4; no completion |
 | D16 | Bad length | Zero, >32, MRd with payload | Error 3; no side effect |
 | D17 | MWr size mismatch | Declared and actual lengths differ | Error 3; no memory update |
 | D18 | Unaligned address | Address bits `[1:0] != 0` | Error 3 |
@@ -56,14 +56,22 @@ For UVM, place RX and TX interfaces in separate agents. Use a passive completion
 | D23 | Reset in flight | Reset during RX and TX | Clean restart; no stale completion |
 | D24 | Memory unknown | Read unwritten location | Scoreboard treats data as unknown, not zero |
 | D25 | Back-to-back traffic | Repeated writes/reads with random gaps | No cross-request state corruption |
+| D26 | CfgRd0 identity | Read ID, Class/Revision and Header | Correct register values and one-DW CplD metadata |
+| D27 | CfgWr0 Command | Byte-enabled writes with MSE/BME values | Only implemented Command bits change |
+| D28 | Read-only config | Write Device/Vendor ID | ID readback remains unchanged |
+| D29 | BAR sizing | Write all ones, read BAR0, then program base | Read `0xFFFF_FF00`, then exact aligned base |
+| D30 | Config routing | Use a different BDF or extended register | Error 4; no completion or state change |
+| D31 | Config malformed | Bad Length, packet size or byte enables | Correct local error; no completion |
+| D32 | Config reset | Reset after enumeration | BAR0/Command clear; reprogramming restores memory access |
 
-D02–D11 and selected error cases are represented by the supplied baseline; implement the remainder as assignments rather than claiming they already pass.
+The current regression contains 19 directed tests. The original 13 cover the MWr/MRd/CplD path, TX backpressure, cumulative credit updates, selected errors, overflow recovery, a 16-DW sequential write/read, BAR end crossing, unaligned addressing, single-DW Last BE validation, missing-SOP recovery and reset during TX. Six added configuration tests cover D26–D31 and configuration reprogramming after reset. The original tests also enumerate through CfgWr0 rather than forcing configuration pins. Remaining scenarios are assignments rather than claimed passing coverage.
 
 ## 4. Constrained-random stimulus
 
 Randomize:
 
-- Read/write selection and legal length.
+- Memory/configuration and read/write selection with legal lengths.
+- Configuration register number, BDF and extended-register number.
 - BAR hit/miss and boundary-crossing address.
 - Requester ID, tag, payload, and byte enables.
 - RX inter-beat gaps only where the chosen interface abstraction permits them.
@@ -77,10 +85,11 @@ Constraints must separate legal traffic from intentional error injection. Record
 
 The reference model contains:
 
-- BAR configuration and a sparse associative target-memory array.
+- Type 0 identity, Command and BAR0 state, including byte-enable and sizing behavior.
+- A sparse associative target-memory array.
 - Request validation in specification order.
-- Expected posted-memory updates.
-- Expected successful CplD packet generation.
+- Expected posted configuration and memory updates.
+- Expected successful memory and configuration CplD packet generation.
 - Credit-aware expected-transaction queuing without depending on DUT latency.
 
 Scoreboard checks:
@@ -113,6 +122,8 @@ The supplied SVA file is a starter, not complete sign-off coverage.
 Cover:
 
 - Request type and legal/illegal Fmt/Type combinations.
+- Configuration register number, BDF match/mismatch, First BE and read/write direction.
+- BAR sizing state and programmed base; Command MSE/BME values.
 - Length bins: 1, 2–4, 5–16, 32, zero, and above maximum.
 - BAR hit/miss, first-address hit, and end-address crossing.
 - Full/partial/invalid byte enables.
